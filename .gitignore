@@ -1,0 +1,11 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+outputs/
+inbox_attachments/
+.DS_Store
+# Google secrets - never share or upload
+credentials.json
+token.json
+token_seed.json

@@ -1,0 +1,7 @@
+openai>=1.40
+pydantic>=2.5
+python-dotenv>=1.0
+# Gmail connection (intake)
+google-api-python-client>=2.100
+google-auth-oauthlib>=1.2
+google-auth-httplib2>=0.2

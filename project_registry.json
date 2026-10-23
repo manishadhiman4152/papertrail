@@ -1,0 +1,29 @@
+[
+  {
+    "id": "tania-basement",
+    "name": "Tania Basement Unit",
+    "client": "Tania M.",
+    "client_email": "tania.m@example.com",
+    "aliases": ["tania", "basement unit", "basement"],
+    "contract": "68000.00",
+    "received": "35000.00"
+  },
+  {
+    "id": "harper-deck",
+    "name": "Harper Rear Deck",
+    "client": "Dev Harper",
+    "client_email": "dev.harper@example.com",
+    "aliases": ["harper", "rear deck", "deck"],
+    "contract": "24500.00",
+    "received": "8000.00"
+  },
+  {
+    "id": "osei-two-unit",
+    "name": "Osei Two-Unit",
+    "client": "Kwame Osei",
+    "client_email": "kwame.osei@example.com",
+    "aliases": ["osei", "two-unit", "two unit", "second unit"],
+    "contract": "92000.00",
+    "received": "42000.00"
+  }
+]
