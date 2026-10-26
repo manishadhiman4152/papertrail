@@ -12,6 +12,9 @@ How it works, in plain words:
 Scopes = what the app may do. We ask for the minimum:
   - seed_gmail.py:   gmail.insert   (put the fake test emails into the inbox, nothing else)
   - gmail_intake.py: gmail.readonly (read emails; cannot send, delete or change anything)
+  - reply_drafts.py --to-gmail: gmail.compose (create drafts; saved in its OWN token_drafts.json).
+    Google's compose permission would also allow sending, but our code has no send function:
+    the owner opens Gmail and clicks Send himself.
 """
 
 from pathlib import Path

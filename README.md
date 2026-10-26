@@ -199,3 +199,25 @@ expiry dates in the test emails are after 2 Dec 2026, so no quote shows as expir
 `checked_on`, so this is transparent. Remove the line to use the real date.
 
 **Intel Mac:** if `pip install` fails on pymupdf, run `pip install --only-binary=:all: "pymupdf<2"`.
+
+---
+
+## Reply drafts (task #37) - a human reviews and sends
+
+```bash
+python reply_drafts.py                              # sample inbox: drafts for client messages E13-E16
+python reply_drafts.py --source gmail               # the client emails read from Gmail
+python reply_drafts.py --source gmail --to-gmail    # also place them in Gmail > Drafts (asks first)
+python reply_drafts.py --remove-gmail-drafts        # remove ONLY our drafts (never delete them by hand:
+                                                    # Gmail can trash the whole conversation)
+```
+
+- **AI writes the words, code writes the numbers:** the AI may not type any amount; it uses
+  `{contract_total}`, `{amount_received}`, `{balance_pending}` and code fills them from `project_registry.json`.
+- **Code checks every draft:** amounts typed by the AI, risky promises ("we have received your payment",
+  "discount", "guaranteed"...), unknown placeholders, and a sender address that is not the client's known
+  address (then amounts are NOT filled - privacy). Flagged drafts say "CHECK BEFORE SENDING".
+- **Never sent:** there is no send function. `--to-gmail` uses its own permission (gmail.compose, saved in
+  `token_drafts.json`, secret) only to create drafts; the owner opens Gmail and clicks Send himself.
+- Only client messages linked to a project get a draft: no suppliers, no suspicious emails.
+- Output: `outputs/reply_drafts_<mode>.md` (readable) and `.jsonl` (for Person 4's app).

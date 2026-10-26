@@ -10,7 +10,7 @@ Usage:
 
 What intake does (plain code, no AI):
   1. Connects to Gmail with READ-ONLY permission (it cannot send, delete or change anything).
-  2. Lists the emails in the inbox.
+  2. Lists the emails in the inbox (incoming only - never our own drafts or sent replies).
   3. Task #34 - NEW EMAILS ONLY: it skips every email it has already processed.
      Because the permission is read-only, we cannot mark emails as "read" in Gmail.
      So intake keeps its own list of finished emails in outputs/gmail_seen_<mode>.json
@@ -109,7 +109,8 @@ def save_seen(mode: str, seen: dict):
 
 
 def list_inbox_ids(service, max_emails: int) -> list[str]:
-    listing = service.users().messages().list(userId="me", labelIds=["INBOX"],
+    # Only INCOMING mail: never our own drafts or sent replies (they can sit in an inbox conversation).
+    listing = service.users().messages().list(userId="me", labelIds=["INBOX"], q="-in:drafts -in:sent",
                                               maxResults=max_emails).execute()
     return [ref["id"] for ref in listing.get("messages", [])]
 
@@ -119,6 +120,8 @@ def fetch(service, gmail_ids: list[str]) -> list[tuple[str, EmailItem]]:
     items = []
     for gid in gmail_ids:
         msg = service.users().messages().get(userId="me", id=gid, format="full").execute()
+        if {"DRAFT", "SENT"} & set(msg.get("labelIds", [])):
+            continue   # double check: our own draft or sent reply is not an incoming email
         items.append((gid, to_email_item(service, msg)))
     items.sort(key=lambda pair: pair[1].id)
     return items
