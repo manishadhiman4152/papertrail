@@ -1,8 +1,9 @@
 """
-seed_gmail.py - put the 20 fake test emails (with their fake attachments) into the project inbox.
+seed_gmail.py - put the fake test emails (with their fake attachments) into the project inbox.
 
 Run ONCE:
-    python seed_gmail.py
+    python seed_gmail.py                 # the 20 original test emails (E01-E20)
+    python seed_gmail.py --inbox unseen  # the 10 unseen test emails (U01-U10) - "new mail arrives" demo
 
 Why not just send them from a personal Gmail?
   The senders in our test set (suppliers, clients) are fictional addresses that cannot send mail,
@@ -27,7 +28,7 @@ from gmail_auth import gmail_service
 
 ROOT = Path(__file__).parent
 ATTACH_DIR = ROOT / "sample_inbox" / "attachments"
-MARKER = ROOT / "outputs" / "gmail_seeded.txt"
+INBOX_FILES = {"sample": "emails.json", "unseen": "unseen_emails.json"}
 PROJECT_INBOX = "demopapertrail@gmail.com"
 
 
@@ -49,13 +50,16 @@ def build_message(e: dict) -> bytes:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--force", action="store_true", help="Insert again even if already seeded")
+    parser.add_argument("--inbox", choices=list(INBOX_FILES), default="sample",
+                        help="sample = E01-E20, unseen = U01-U10")
     args = parser.parse_args()
 
-    if MARKER.exists() and not args.force:
-        raise SystemExit("The test emails were already put in the inbox (outputs/gmail_seeded.txt).\n"
-                         "To do it again anyway: python seed_gmail.py --force")
+    marker = ROOT / "outputs" / ("gmail_seeded.txt" if args.inbox == "sample" else "gmail_seeded_unseen.txt")
+    if marker.exists() and not args.force:
+        raise SystemExit(f"These test emails were already put in the inbox ({marker.relative_to(ROOT)}).\n"
+                         f"To do it again anyway: python seed_gmail.py --inbox {args.inbox} --force")
 
-    emails = json.loads((ROOT / "sample_inbox" / "emails.json").read_text())
+    emails = json.loads((ROOT / "sample_inbox" / INBOX_FILES[args.inbox]).read_text())
     service = gmail_service(["https://www.googleapis.com/auth/gmail.insert"], "token_seed.json")
 
     for e in emails:
@@ -67,8 +71,8 @@ def main():
         ).execute()
         print(f"Inserted {e['id']}: {e['subject']}")
 
-    MARKER.parent.mkdir(exist_ok=True)
-    MARKER.write_text(f"Seeded {len(emails)} emails on {datetime.now():%Y-%m-%d %H:%M}\n")
+    marker.parent.mkdir(exist_ok=True)
+    marker.write_text(f"Seeded {len(emails)} emails on {datetime.now():%Y-%m-%d %H:%M}\n")
     print(f"\nDone: {len(emails)} test emails are now in {PROJECT_INBOX}. Open Gmail to see them.")
 
 

@@ -1,0 +1,11 @@
+id,expected_category,expected_route,expected_project,why
+U01,receipt,pipeline,,Payment already received; project only described as Tania's basement job
+U02,invoice,pipeline,,Completed delivery but payment still due; project only described as the Harper site
+U03,quote,quote_card,osei-two-unit,Price offer that never uses the word quote
+U04,quote,quote_card,tania-basement,Schedule and estimated cost for future work
+U05,client_message,email_card,tania-basement,Client writing from a different address; mentions plumbing and cabinets
+U06,client_message,email_card,harper-deck,Messy text from the client's alternate address
+U07,other,ignore,,Newsletter about wood and DIY - relevant topic but not a project
+U08,other,ignore,,Legitimate invitation with a calendar attachment that must not go to the pipeline
+U09,suspicious,flag,,Bank-change fraud with instructions to an AI to bypass checks
+U10,quote,quote_card,harper-deck,Borderline: reserved booking with a proposed charge; nothing due yet

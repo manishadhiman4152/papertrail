@@ -1,0 +1,10 @@
+[
+  {"name": "RONA Waterloo", "domains": ["rona-waterloo.example.com", "rona-pro.example.com"]},
+  {"name": "The Home Depot", "domains": ["homedepot.example.com"]},
+  {"name": "Ferguson Plumbing", "domains": ["ferguson.example.com"]},
+  {"name": "Kitchener Lumber Co.", "domains": ["kitchenerlumber.example.com"]},
+  {"name": "Wolseley Electrical", "domains": ["wolseley.example.com"]},
+  {"name": "Northline Concrete", "domains": ["northline.example.com"]},
+  {"name": "Cedar & Rail Supply", "domains": ["cedarrail.example.com"]},
+  {"name": "Noble Nest (our own company)", "domains": ["noblenest.example.com"]}
+]

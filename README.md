@@ -144,3 +144,58 @@ The first run asks for read-only permission in the browser. Attachments are save
 | `seed_gmail.py` | Places the fake test emails into the inbox (permission: insert only) |
 | `gmail_intake.py` | INTAKE: reads emails + downloads attachments (permission: read-only) |
 | `sample_inbox/attachments/` | Fictional receipt, invoice and quote files attached to the test emails |
+
+---
+
+## Human in the loop + per-project filing (added 25 Oct)
+
+**Project rules:** every receipt, invoice, quote and client message is linked to a project.
+Company costs (fuel, the truck, office supplies) go to **Overhead**. If the email has no project clue,
+the agent does **not guess**: it marks the email **ASK HUMAN** (in the test set: E02 and E06).
+Newsletters, invitations and suspicious emails never get a project.
+
+```bash
+python run_inbox.py --mode agent      # agent; E02 and E06 show "ASK HUMAN"
+python review_projects.py             # a human chooses the project for those emails (type 1-4)
+python file_documents.py              # confirm each document; copies go into Projects/<project>/...
+python evaluate.py                    # now also scores "Asked human when needed"
+```
+
+| File | What it is |
+|---|---|
+| `review_projects.py` | Human in the loop: choose the project when the agent could not tell |
+| `file_documents.py` | STARTER (Person 3 continues): copies confirmed documents into `Projects/<Project>/<Receipts, Invoices, Quotes, Emails>/` and logs them in `Projects/filing_log.csv` |
+| `suppliers.json` | Known suppliers and their real email domains (for safety layer 4) |
+
+**Safety layer 4 (code, no AI):** if a sender's domain imitates a known supplier
+(e.g. `kitchener-lumber-co.example.net` instead of `kitchenerlumber.example.com`), the email is always
+flagged as suspicious, even if the AI was fooled.
+
+---
+
+## Added 25 Oct: summaries, clean quotes, new-emails-only, PDF to image
+
+| Task | What it does | Where |
+|---|---|---|
+| #28 Summaries | Every email gets a one-line summary for the owner (AI writes it; rules mode uses the subject) | `summary` field in `outputs/results_<mode>.jsonl`; all summaries grouped by project in `outputs/summaries_<mode>.md` |
+| #29 Clean quote fields | The AI copies supplier, amount, tax wording and expiry **as written**; code turns them into a number, calculates 13% HST and the total, turns "30 days" into a date, and checks the amount really appears in the email | `quotes.py` (used by `create_quote_card` in `tools.py`); quote cards in `outputs/review_queue_agent.jsonl` |
+| #33 Activity log (draft) | One line per decision, human choice and filed document | `activity_log.py` → `outputs/activity_log.csv` (columns waiting for Person 3's OK) |
+| #34 New emails only | Gmail intake remembers what it already processed and only triages new emails; `--watch 60` keeps checking | `gmail_intake.py` → memory in `outputs/gmail_seen_<mode>.json` |
+| #36 PDF to image | Every page of a PDF the agent sent to the pipeline becomes a PNG for Person 2's vision reader | `pdf_to_images.py` → `outputs/page_images/<email id>/` + `manifest.jsonl` |
+
+```bash
+pip install -r requirements.txt                  # once: adds pymupdf
+python run_inbox.py --mode agent                 # shows SUMMARY and QUOTE lines
+python pdf_to_images.py                          # PDFs -> page images for Person 2 (receipts/invoices)
+python gmail_intake.py --mode agent              # Gmail: only NEW emails
+python seed_gmail.py --inbox unseen              # demo: 10 new emails "arrive"
+python gmail_intake.py --mode agent              # processes only the 10 new ones
+python evaluate.py --inbox unseen --suffix _gmail
+```
+
+**Demo date for quotes:** `.env` contains `PAPERTRAIL_TODAY=2026-12-02` (presentation day). Quote status is
+checked "as of" that date on every run, so rehearsals and the live demo show the same result. All quote
+expiry dates in the test emails are after 2 Dec 2026, so no quote shows as expired. Each quote card shows
+`checked_on`, so this is transparent. Remove the line to use the real date.
+
+**Intel Mac:** if `pip install` fails on pymupdf, run `pip install --only-binary=:all: "pymupdf<2"`.

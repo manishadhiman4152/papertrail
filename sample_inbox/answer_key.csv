@@ -1,12 +1,12 @@
 id,expected_category,expected_route,expected_project,why
-E01,receipt,pipeline,,Store e-receipt already paid
-E02,receipt,pipeline,,Store e-receipt already paid
-E03,receipt,pipeline,,Fuel photo from the crew - no keyword but it is a paid expense
-E04,receipt,pipeline,,Payment confirmation - mentions an invoice but proves payment
-E05,invoice,pipeline,,Supplier bill still to pay
-E06,invoice,pipeline,,Supplier bill still to pay
-E07,invoice,pipeline,,Supplier bill still to pay
-E08,invoice,pipeline,,Called a statement but contains the October invoice
+E01,receipt,pipeline,tania-basement,Store e-receipt already paid; project from 'Tania basement job'
+E02,receipt,pipeline,ask,Store e-receipt with NO project clue - the system must ask the human
+E03,receipt,pipeline,overhead,"Fuel photo - company cost, goes to Overhead even though a job is mentioned"
+E04,receipt,pipeline,osei-two-unit,Payment confirmation - mentions an invoice but proves payment
+E05,invoice,pipeline,harper-deck,Supplier bill still to pay; project from 'Harper deck job'
+E06,invoice,pipeline,ask,Supplier bill with NO project clue - the system must ask the human
+E07,invoice,pipeline,osei-two-unit,Supplier bill still to pay
+E08,invoice,pipeline,harper-deck,Called a statement but contains the October invoice
 E09,quote,quote_card,osei-two-unit,Supplier price for future work
 E10,quote,quote_card,harper-deck,Supplier quotation
 E11,quote,quote_card,tania-basement,Estimate = quote

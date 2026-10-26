@@ -1,0 +1,11 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//PaperTrail test data//EN
+BEGIN:VEVENT
+UID:networking-breakfast-2026@localbusinessforum.example.com
+DTSTART:20261106T083000
+DTEND:20261106T100000
+SUMMARY:Small Business Networking Breakfast
+DESCRIPTION:FICTIONAL SAMPLE - PaperTrail school project (ReDI)
+END:VEVENT
+END:VCALENDAR

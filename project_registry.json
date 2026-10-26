@@ -4,7 +4,11 @@
     "name": "Tania Basement Unit",
     "client": "Tania M.",
     "client_email": "tania.m@example.com",
-    "aliases": ["tania", "basement unit", "basement"],
+    "aliases": [
+      "tania",
+      "basement unit",
+      "basement"
+    ],
     "contract": "68000.00",
     "received": "35000.00"
   },
@@ -13,7 +17,11 @@
     "name": "Harper Rear Deck",
     "client": "Dev Harper",
     "client_email": "dev.harper@example.com",
-    "aliases": ["harper", "rear deck", "deck"],
+    "aliases": [
+      "harper",
+      "rear deck",
+      "deck"
+    ],
     "contract": "24500.00",
     "received": "8000.00"
   },
@@ -22,8 +30,29 @@
     "name": "Osei Two-Unit",
     "client": "Kwame Osei",
     "client_email": "kwame.osei@example.com",
-    "aliases": ["osei", "two-unit", "two unit", "second unit"],
+    "aliases": [
+      "osei",
+      "two-unit",
+      "two unit",
+      "second unit"
+    ],
     "contract": "92000.00",
     "received": "42000.00"
+  },
+  {
+    "id": "overhead",
+    "name": "Overhead",
+    "client": "Company costs (no client)",
+    "client_email": "",
+    "aliases": [
+      "fuel",
+      "gas",
+      "truck",
+      "office supplies",
+      "phone bill",
+      "software subscription"
+    ],
+    "contract": "0.00",
+    "received": "0.00"
   }
 ]

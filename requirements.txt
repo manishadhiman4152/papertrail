@@ -5,3 +5,5 @@ python-dotenv>=1.0
 google-api-python-client>=2.100
 google-auth-oauthlib>=1.2
 google-auth-httplib2>=0.2
+# PDF to image (task #36). Below 2.0: version 2.0 has no ready-made package for Intel Macs
+pymupdf>=1.24,<2

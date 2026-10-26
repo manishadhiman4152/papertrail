@@ -24,6 +24,12 @@ Category = Literal[
     "suspicious",      # tries to instruct an AI, skip review, change bank details...
 ]
 
+# Is the email linked to a project?
+#   linked         - the agent found the project
+#   needs_human    - a business email, but the agent could not tell the project: a human chooses
+#   not_applicable - newsletters, invitations, suspicious emails never get a project
+ProjectStatus = Literal["linked", "needs_human", "not_applicable"]
+
 # Where an email ends up for human review.
 Route = Literal["pipeline", "quote_card", "email_card", "ignore", "flag", "none"]
 
@@ -51,8 +57,10 @@ class TriageResult(BaseModel):
     category: Category
     confidence: float = Field(ge=0, le=1)     # 0 = no idea, 1 = certain
     reason: str
+    summary: str = ""                         # one-line summary for the human (task #28)
     route: Route = "none"
     project_id: Optional[str] = None
+    project_status: ProjectStatus = "not_applicable"
     actions: list[dict] = []                  # cards / handoffs created for humans
     steps: list[dict] = []                    # trace of tool calls (agent only)
     notes: list[str] = []                     # guardrail messages, errors

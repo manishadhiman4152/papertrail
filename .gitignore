@@ -4,6 +4,7 @@ __pycache__/
 *.pyc
 outputs/
 inbox_attachments/
+Projects/
 .DS_Store
 # Google secrets - never share or upload
 credentials.json
