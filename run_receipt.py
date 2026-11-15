@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parent
 
 def main():
     # Read manually prepared data until AI extraction is connected.
-    input_path = ROOT / "sample_receipt.json"
+    input_path = ROOT / "outputs" / "receipt_E01_extracted.json"
     receipt = Receipt.model_validate_json(
         input_path.read_text(encoding="utf-8")
     )
@@ -27,7 +27,7 @@ def main():
     # Prepare a record for human review.
     result = {
         "source_file": "receipt_R-56204.pdf",
-        "extraction_method": "manual_test_data",
+        "extraction_method": "vision_model",
         "receipt": receipt.model_dump(mode="json"),
         "warnings": warnings,
         "project_match": project_match,

@@ -1,3 +1,4 @@
+from typing import Literal
 from datetime import date
 from decimal import Decimal
 from pydantic import BaseModel, Field
@@ -21,6 +22,7 @@ class Receipt(BaseModel):
     total: Decimal | None = None
     currency: str | None = None
     payment_method: str | None = None
+    payment_status: Literal["paid", "unpaid", "partially_paid"] | None = None
     is_refund: bool | None = None
 
 

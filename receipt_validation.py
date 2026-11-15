@@ -5,6 +5,10 @@ from receipt_schema import Receipt
 def validate_amounts(receipt: Receipt) -> list[str]:
     """Return warnings without changing the receipt."""
     warnings = []
+
+    if not receipt.currency or not receipt.currency.strip():
+        warnings.append("Currency is missing; human review required.")
+
     tolerance = Decimal("0.01")
 
     # Check that item amounts add up to the subtotal.
