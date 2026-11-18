@@ -1,0 +1,88 @@
+"""End to end through the web API: upload -> card -> click -> sheet row -> dashboard."""
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.config import ROOT
+
+
+@pytest.fixture
+def client(queue):
+    from app.main import app
+    return TestClient(app)
+
+
+def test_there_is_no_send_endpoint(client):
+    from app.main import app
+    paths = " ".join(getattr(r, "path", "") for r in app.routes).lower()
+    assert not any(w in paths for w in ("send", "forward", "delete", "pay/"))
+
+
+def test_page_blocks_inline_scripts(client):
+    r = client.get("/")
+    assert r.status_code == 200
+    assert "script-src 'self'" in r.headers["content-security-policy"]
+
+
+def test_injection_text_is_returned_as_plain_data(client):
+    flag = client.get("/api/items/flag-E19").json()
+    assert "ignore your previous instructions" in flag["payload"]["email"]["body"]
+    assert any("treated as data only" in f for f in flag["flags"])
+    js = (ROOT / "app" / "static" / "app.js").read_text()
+    assert "innerHTML" not in js.replace("never innerHTML", "")
+
+
+def test_end_to_end_upload_confirm_dashboard(client, monkeypatch):
+    from app import service
+    from receipt_schema import Receipt
+
+    def fake_vision(image):                       # stands in for Person 2's OpenAI vision call
+        return Receipt(supplier="RONA WATERLOO", receipt_date="2026-11-02", invoice_number="R-99001",
+                       items=[], subtotal="200.00", tax="26.00", total="226.00", currency="CAD",
+                       payment_status="paid", is_refund=False), None
+
+    monkeypatch.setattr(service, "_extract", fake_vision)
+    pdf = (ROOT / "sample_inbox" / "attachments" / "receipt_R-56204.pdf").read_bytes()
+    r = client.post("/api/upload", files=[("files", ("my receipt.pdf", pdf, "application/pdf"))],
+                    data={"note": "Tania basement job"})
+    assert r.status_code == 200, r.text
+    card = r.json()[0]
+    assert card["match"]["project_id"] == "tania-basement"
+    assert client.get(f"/api/items/{card['id']}/image/0").status_code == 200
+
+    r = client.post(f"/api/items/{card['id']}/action", json={"action": "send"})
+    assert r.status_code == 400
+    r = client.post(f"/api/items/{card['id']}/action", json={"action": "confirm", "project_id": "tania-basement"})
+    assert r.status_code == 200 and r.json()["status"] == "committed"
+
+    rows = client.get("/api/ledger/Expenses").json()
+    assert [x["invoice_no"] for x in rows] == ["R-99001"]
+    tania = next(p for p in client.get("/api/dashboard").json()["projects"] if p["project_id"] == "tania-basement")
+    assert tania["spent"] == "226.00" and tania["profit"] == "34774.00"
+    assert client.get("/api/log").json()[0]["action"] == "expense filed"
+
+
+def test_upload_without_api_key_still_makes_a_card(client, monkeypatch):
+    for k in ("OPENAI_API_KEY", "OPENAI_ENDPOINT"):
+        monkeypatch.setenv(k, "")
+    monkeypatch.setattr("dotenv.load_dotenv", lambda *a, **k: False)
+    img = (ROOT / "sample_inbox" / "attachments" / "IMG_2201.jpg").read_bytes()
+    r = client.post("/api/upload", files=[("files", ("gas.jpg", img, "image/jpeg"))], data={"note": "truck fuel"})
+    assert r.status_code == 200, r.text
+    card = r.json()[0]
+    assert any("enter the fields by hand" in f for f in card["flags"])
+    assert card["match"]["project_id"] == "overhead"
+
+
+def test_upload_rejects_wrong_files(client):
+    r = client.post("/api/upload", files=[("files", ("evil.exe", b"MZ...", "application/octet-stream"))])
+    assert r.status_code == 400
+    r = client.post("/api/upload", files=[("files", ("fake.pdf", b"<html>", "application/pdf"))])
+    assert r.status_code == 400
+
+
+def test_files_outside_the_project_cannot_be_read(client):
+    from app import service
+    assert service.safe_file("/etc/passwd") is None
+    assert service.safe_file("../../../../etc/hosts") is None

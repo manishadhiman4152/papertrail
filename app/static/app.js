@@ -1,0 +1,511 @@
+// PaperTrail ERP - review queue front end (Person 4).
+// SAFETY: every text from an email or a document is shown with textContent (never innerHTML),
+// so nothing inside an email can run as code in this page.
+"use strict";
+
+const state = { info: null, projects: [], tab: "receipts", showDone: { receipts: false, inbox: false } };
+
+// ---------- small helpers ----------
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === "class") node.className = v;
+    else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
+    else if (k === "value") node.value = v;
+    else node.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of children.flat()) {
+    if (c === null || c === undefined || c === false) continue;
+    node.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return node;
+}
+
+function add(parent, ...children) {
+  for (const c of children.flat()) if (c !== null && c !== undefined && c !== false) parent.append(c);
+  return parent;
+}
+
+function money(v) {
+  if (v === null || v === undefined || v === "") return "-";
+  const n = Number(v);
+  if (Number.isNaN(n)) return String(v);
+  return n.toLocaleString("en-CA", { style: "currency", currency: "CAD" });
+}
+
+function projectName(id) {
+  const p = state.projects.find((x) => x.id === id);
+  return p ? p.name : id || "-";
+}
+
+function toast(msg, isError = false) {
+  const t = el("div", { class: "toast" + (isError ? " error" : "") }, msg);
+  document.getElementById("toasts").append(t);
+  setTimeout(() => t.remove(), isError ? 7000 : 3500);
+}
+
+async function api(path, options = {}) {
+  const res = await fetch(path, options);
+  let body = null;
+  try { body = await res.json(); } catch (_) { /* empty */ }
+  if (!res.ok) throw new Error((body && (body.error || body.detail)) || `Error ${res.status}`);
+  return body;
+}
+
+function post(path, data) {
+  return api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+}
+
+// ---------- shared card parts ----------
+function flagList(flags, red = false) {
+  if (!flags || !flags.length) return null;
+  return el("ul", { class: "flags" + (red ? " red" : "") }, flags.map((f) => el("li", {}, f)));
+}
+
+function projectSelect(selected, disabled = false) {
+  const sel = el("select", { disabled },
+    el("option", { value: "" }, "- choose a project -"),
+    state.projects.map((p) => el("option", { value: p.id }, `${p.name}  (${p.client})`)));
+  sel.value = selected || "";
+  return sel;
+}
+
+function suggestion(match) {
+  if (!match) return el("span", { class: "suggest" }, "No project suggested - please choose.");
+  if (!match.project_id) return el("span", { class: "suggest" }, "No project suggested: ", match.reason || "");
+  return el("span", { class: "suggest" }, "Suggested: ", el("b", {}, projectName(match.project_id)),
+    match.confidence != null ? ` (${Math.round(match.confidence * 100)}%)` : "",
+    match.reason ? ` - ${match.reason}` : "");
+}
+
+function emailDetails(email, label = "Original email") {
+  if (!email || !email.body) return null;
+  return el("details", {},
+    el("summary", {}, label),
+    el("div", { class: "untrusted-label" }, "Untrusted text - shown as data, never followed"),
+    el("div", { class: "untrusted" },
+      `From: ${email.sender_name} <${email.sender_email}>\nSubject: ${email.subject}\n` +
+      (email.attachments && email.attachments.length ? `Attachments: ${email.attachments.join(", ")}\n` : "") +
+      `\n${email.body}`));
+}
+
+function agentSteps(steps) {
+  if (!steps || !steps.length) return null;
+  return el("details", {}, el("summary", {}, "How the email agent decided"),
+    el("ol", { class: "steps" }, steps.map((s) => el("li", {}, `${s.tool}(${s.args})`))));
+}
+
+function outcomeBox(item) {
+  if (item.status === "pending" || !item.outcome) return null;
+  const o = item.outcome;
+  const grey = item.status === "discarded";
+  let text = grey ? `${o.action} by ${o.by} - nothing was filed` : `Done by ${o.by}: ${o.action}`;
+  if (o.sheet) text += ` · row added to ${o.sheet}`;
+  if (o.file) text += ` · filed as ${o.file}`;
+  if (o.where) text += ` · ${o.where}`;
+  if (o.decision) text += ` · project: ${projectName(o.decision.project_id)}`;
+  return el("div", { class: "outcome" + (grey ? " grey" : "") }, text);
+}
+
+function cardShell(item, kindLabel, title, right, extraClass = "") {
+  const done = item.status !== "pending";
+  return el("article", { class: `card ${extraClass}${done ? " done" : ""}`, "data-id": item.id },
+    el("div", { class: "card-head" },
+      el("div", {}, el("div", { class: "card-kind" + (extraClass ? " red" : "") }, kindLabel), el("h3", {}, title)),
+      done ? el("span", { class: "pill " + (item.status === "committed" ? "ok" : "") }, item.status) : right));
+}
+
+async function act(item, payload, button) {
+  const buttons = document.querySelectorAll(`[data-id="${CSS.escape(item.id)}"] button`);
+  buttons.forEach((b) => (b.disabled = true));
+  try {
+    await post(`/api/items/${encodeURIComponent(item.id)}/action`, payload);
+    toast(`${button}: done`);
+    await refresh();
+  } catch (e) {
+    toast(e.message, true);
+    buttons.forEach((b) => (b.disabled = false));
+  }
+}
+
+// ---------- receipt card ----------
+const RECEIPT_FIELDS = [
+  ["supplier", "Supplier", "text"], ["receipt_date", "Date", "date"], ["invoice_number", "Invoice / receipt no.", "text"],
+  ["subtotal", "Subtotal", "money"], ["tax", "HST", "money"], ["total", "Total", "money"],
+  ["currency", "Currency", "text"], ["payment_method", "Payment method", "text"], ["payment_status", "Paid?", "status"],
+];
+
+function receiptCard(item) {
+  const p = item.payload;
+  const r = p.receipt || {};
+  const pending = item.status === "pending";
+  const inputs = {};
+
+  const fields = el("div", { class: "fields" }, RECEIPT_FIELDS.map(([key, label, type]) => {
+    let input;
+    if (type === "status") {
+      input = el("select", { disabled: true },
+        ["", "paid", "unpaid", "partially_paid"].map((v) => el("option", { value: v }, v || "unknown")));
+      input.value = r[key] || "";
+    } else {
+      input = el("input", { type: type === "date" ? "date" : "text", disabled: true,
+        class: type === "money" ? "money" : null, value: r[key] ?? "" });
+    }
+    inputs[key] = input;
+    return el("label", { class: "field" }, label, input);
+  }));
+  const refund = el("input", { type: "checkbox", disabled: true });
+  refund.checked = !!r.is_refund;
+  inputs.is_refund = refund;
+  fields.append(el("label", { class: "field" }, "Refund?", el("span", {}, refund, " this is a refund")));
+
+  const items = (r.items || []).length
+    ? el("table", { class: "items" },
+        el("thead", {}, el("tr", {}, el("th", {}, "Item"), el("th", { class: "num" }, "Qty"),
+          el("th", { class: "num" }, "Unit price"), el("th", { class: "num" }, "Amount"))),
+        el("tbody", {}, r.items.map((i) => el("tr", {},
+          el("td", {}, i.description), el("td", { class: "num" }, i.quantity ?? ""),
+          el("td", { class: "num" }, i.unit_price ?? ""), el("td", { class: "num" }, money(i.amount))))))
+    : el("p", { class: "muted small" }, "No line items read.");
+
+  const select = projectSelect(item.match && item.match.project_id, !pending);
+  const original = { ...r };
+
+  const editBtn = el("button", { class: "btn", type: "button", onclick: () => {
+    const editing = editBtn.dataset.editing === "1";
+    Object.values(inputs).forEach((i) => (i.disabled = editing));
+    editBtn.dataset.editing = editing ? "0" : "1";
+    editBtn.textContent = editing ? "Edit" : "Stop editing";
+  } }, "Edit");
+
+  const confirmBtn = el("button", { class: "btn primary", type: "button", onclick: () => {
+    const edits = {};
+    for (const [key, input] of Object.entries(inputs)) {
+      const v = input.type === "checkbox" ? input.checked : input.value.trim();
+      const before = original[key] ?? (input.type === "checkbox" ? false : "");
+      if (String(v) !== String(before)) edits[key] = v;
+    }
+    act(item, { action: "confirm", project_id: select.value || null, edits }, "Confirm and file");
+  } }, "Confirm and file");
+
+  const discardBtn = el("button", { class: "btn quiet danger-quiet", type: "button",
+    onclick: () => act(item, { action: "discard" }, "Discard") }, "Discard");
+
+  const thumb = p.images && p.images.length
+    ? el("a", { class: "thumb", href: `/api/items/${encodeURIComponent(item.id)}/image/0`, target: "_blank", rel: "noopener" },
+        el("img", { src: `/api/items/${encodeURIComponent(item.id)}/image/0`, alt: "Receipt image" }))
+    : el("div", { class: "no-image" }, "No image");
+
+  const from = p.email && p.email.sender_name ? `From email ${p.email_id}: ${p.email.sender_name}` :
+    (item.source === "upload" ? `Uploaded${p.upload_note ? " - note: " + p.upload_note : ""}` : "");
+  const right = el("span", { class: "pill " + (item.flags.length ? "amber" : "ok") },
+    item.flags.length ? `${item.flags.length} to check` : "checks passed");
+
+  const card = cardShell(item, "Receipt / invoice", r.supplier || p.source_file || "Receipt", right);
+  add(card, 
+    el("div", { class: "receipt-grid" },
+      el("div", {}, thumb, el("p", { class: "muted small" }, p.source_file || ""),
+        p.source_path ? el("a", { class: "small", href: `/api/items/${encodeURIComponent(item.id)}/source`, target: "_blank" }, "Open original file") : null),
+      el("div", {},
+        from ? el("p", { class: "muted small" }, from) : null,
+        fields, items, flagList(item.flags),
+        el("div", { class: "project-row" },
+          el("label", { class: "field" }, "File under project", select), suggestion(item.match)),
+        pending ? el("div", { class: "btn-row" }, confirmBtn, editBtn, discardBtn) : null,
+        outcomeBox(item),
+        emailDetails(p.email))));
+  return card;
+}
+
+// ---------- quote card ----------
+function quoteCard(item) {
+  const p = item.payload;
+  const pending = item.status === "pending";
+  const select = projectSelect(item.match && item.match.project_id, !pending);
+  const statusPill = el("span", { class: "pill " + (p.status === "valid" ? "ok" : p.status === "expired" ? "red" : "amber") },
+    p.status === "valid" ? `valid · ${p.days_left} days left` : p.status || "check");
+  const card = cardShell(item, "Quote", p.supplier || "Quote", statusPill);
+  add(card, 
+    el("p", { class: "summary" }, p.summary || ""),
+    el("dl", { class: "kv" },
+      el("dt", {}, "Supplier"), el("dd", {}, p.supplier || "-"),
+      el("dt", {}, "For"), el("dd", {}, p.description || "-"),
+      el("dt", {}, "Amount"), el("dd", { class: "money" }, `${money(p.amount)}  (written as "${p.amount_as_written || ""}")`),
+      el("dt", {}, p.tax_name || "Tax"), el("dd", { class: "money" }, money(p.tax)),
+      el("dt", {}, "Total"), el("dd", { class: "money" }, el("b", {}, money(p.total))),
+      el("dt", {}, "Valid until"), el("dd", {}, `${p.valid_until || "no date"}  (checked on ${p.checked_on || "-"})`)),
+    flagList(item.flags),
+    el("div", { class: "project-row" }, el("label", { class: "field" }, "Project", select), suggestion(item.match)),
+    pending ? el("div", { class: "btn-row" },
+      el("button", { class: "btn primary", onclick: () => act(item, { action: "save", project_id: select.value || null }, "Save as quote") }, "Save as quote"),
+      el("button", { class: "btn", onclick: () => act(item, { action: "accept", project_id: select.value || null }, "Mark accepted") }, "Mark accepted"),
+      el("button", { class: "btn quiet danger-quiet", onclick: () => act(item, { action: "discard" }, "Discard") }, "Discard"),
+      el("span", { class: "muted small" }, "Quotes are never counted as money spent.")) : null,
+    outcomeBox(item), emailDetails(p.email), agentSteps(p.agent_steps));
+  return card;
+}
+
+// ---------- email card ----------
+function emailCard(item) {
+  const p = item.payload;
+  const d = p.draft;
+  const pending = item.status === "pending";
+  const e = p.email || {};
+  const right = item.match && item.match.project_id ? el("span", { class: "pill" }, projectName(item.match.project_id)) : null;
+  const card = cardShell(item, "Client message", e.subject || "Client message", right);
+  const textarea = d ? el("textarea", { disabled: !pending }) : null;
+  if (textarea) textarea.value = d.body || "";
+
+  add(card, 
+    el("p", { class: "summary" }, p.summary || ""),
+    el("dl", { class: "kv" }, el("dt", {}, "From"), el("dd", {}, `${e.sender_name || ""} <${e.sender_email || ""}>`),
+      el("dt", {}, "Received"), el("dd", {}, (e.received_at || "-").replace("T", " "))),
+    emailDetails(e, "Read the full email"),
+    d ? el("div", { class: "draft" },
+      el("h2", { style: null }, "Reply draft"),
+      el("dl", { class: "kv" }, el("dt", {}, "To"), el("dd", {}, d.to), el("dt", {}, "Subject"), el("dd", {}, d.subject),
+        el("dt", {}, "Figures"), el("dd", {}, Object.keys(d.filled_by_code || {}).length ?
+          "amounts filled in by code from the project records" : "no amounts in this draft")),
+      el("label", { class: "field wide" }, "Edit before saving", textarea),
+      flagList(d.flags)) : el("p", { class: "muted" }, "No reply draft for this email."),
+    pending ? el("div", { class: "btn-row" },
+      d ? el("button", { class: "btn primary", onclick: () => act(item, { action: "save_draft", reply_body: textarea.value }, "Save as draft") },
+        state.info && state.info.gmail_drafts ? "Save to Gmail Drafts" : "Save as draft") : null,
+      d ? el("button", { class: "btn", onclick: async () => {
+        try { await navigator.clipboard.writeText(textarea.value); toast("Reply copied"); }
+        catch (_) { textarea.select(); toast("Select the text and copy it with Ctrl+C", true); }
+      } }, "Copy reply") : null,
+      el("button", { class: "btn", onclick: () => openPaymentForm(item) }, "Record a payment..."),
+      el("button", { class: "btn quiet danger-quiet", onclick: () => act(item, { action: "dismiss" }, "Dismiss") }, "Dismiss"),
+      el("span", { class: "muted small" }, "No send button: open Gmail to send.")) : null,
+    outcomeBox(item), agentSteps(p.agent_steps));
+  return card;
+}
+
+// ---------- suspicious / ask-project / payment cards ----------
+function flagCard(item) {
+  const p = item.payload;
+  const card = cardShell(item, "Suspicious - do not act", (p.email && p.email.subject) || "Suspicious email",
+    el("span", { class: "pill red" }, "blocked"), "flagcard");
+  add(card, 
+    el("p", { class: "summary" }, p.summary || ""),
+    el("dl", { class: "kv" }, el("dt", {}, "Why"), el("dd", {}, p.reason || "-"),
+      el("dt", {}, "From"), el("dd", {}, p.email ? `${p.email.sender_name} <${p.email.sender_email}>` : "-")),
+    flagList(item.flags, true),
+    item.status === "pending" ? el("div", { class: "btn-row" },
+      el("button", { class: "btn", onclick: () => act(item, { action: "dismiss" }, "Dismiss") }, "Dismiss (nothing is filed)"),
+      el("span", { class: "muted small" }, "Nothing in this email can be filed, paid or forwarded from here.")) : null,
+    outcomeBox(item), emailDetails(p.email), agentSteps(p.agent_steps));
+  return card;
+}
+
+function askCard(item) {
+  const p = item.payload;
+  const pending = item.status === "pending";
+  const select = projectSelect("", !pending);
+  const card = cardShell(item, "Which project?", (p.email && p.email.subject) || "Choose a project",
+    el("span", { class: "pill amber" }, "needs you"));
+  add(card, 
+    el("p", { class: "summary" }, p.summary || ""),
+    el("p", { class: "muted" }, "The agent could not tell the project: ", p.reason || ""),
+    el("div", { class: "project-row" }, el("label", { class: "field" }, "Project", select),
+      pending ? el("button", { class: "btn primary", onclick: () => act(item, { action: "assign", project_id: select.value || null }, "Assign project") }, "Assign project") : null,
+      pending ? el("button", { class: "btn quiet danger-quiet", onclick: () => act(item, { action: "dismiss" }, "Dismiss") }, "Dismiss") : null),
+    el("p", { class: "muted small" }, "The receipt card for this email will use your choice."),
+    outcomeBox(item), emailDetails(p.email), agentSteps(p.agent_steps));
+  return card;
+}
+
+function paymentCard(item) {
+  const p = item.payload;
+  const pending = item.status === "pending";
+  const select = projectSelect(item.match && item.match.project_id, !pending);
+  const amount = el("input", { type: "text", value: p.amount || "", disabled: !pending, class: "money" });
+  const date = el("input", { type: "date", value: p.date || "", disabled: !pending });
+  const card = cardShell(item, "Payment received", projectName(item.match && item.match.project_id),
+    el("span", { class: "pill" }, money(p.amount)));
+  add(card, 
+    el("div", { class: "fields" },
+      el("label", { class: "field" }, "Amount", amount), el("label", { class: "field" }, "Date", date),
+      el("label", { class: "field" }, "Method", el("input", { type: "text", value: p.method || "", disabled: true })),
+      el("label", { class: "field wide" }, "Note", el("input", { type: "text", value: p.note || "", disabled: true }))),
+    el("div", { class: "project-row" }, el("label", { class: "field" }, "Project", select)),
+    pending ? el("div", { class: "btn-row" },
+      el("button", { class: "btn primary", onclick: () => {
+        const edits = {};
+        if (amount.value.trim() !== String(p.amount)) edits.amount = amount.value.trim();
+        if (date.value !== p.date) edits.date = date.value;
+        act(item, { action: "confirm", project_id: select.value || null, edits }, "Confirm payment");
+      } }, "Confirm payment"),
+      el("button", { class: "btn quiet danger-quiet", onclick: () => act(item, { action: "discard" }, "Discard") }, "Discard")) : null,
+    outcomeBox(item));
+  return card;
+}
+
+const RENDER = { receipt: receiptCard, quote: quoteCard, email: emailCard, flag: flagCard, ask_project: askCard, payment: paymentCard };
+const INBOX_SECTIONS = [
+  ["flag", "Suspicious - do not act"], ["ask_project", "Choose a project"], ["payment", "Payments to confirm"],
+  ["quote", "Quotes"], ["email", "Client messages"],
+];
+
+// ---------- tabs ----------
+async function loadList(tab) {
+  const list = document.getElementById(`list-${tab}`);
+  const items = await api(`/api/items?tab=${tab}&done=${state.showDone[tab]}`);
+  list.replaceChildren();
+  if (!items.length) {
+    list.append(el("div", { class: "empty" }, tab === "receipts"
+      ? "No receipts waiting. Upload one, or click \"Load new items\" after the pipeline has run."
+      : "Inbox is clear. Click \"Load new items\" after the email agent has run."));
+    return;
+  }
+  if (tab === "inbox") {
+    for (const [kind, title] of INBOX_SECTIONS) {
+      const group = items.filter((i) => i.kind === kind);
+      if (!group.length) continue;
+      list.append(el("div", { class: "section-title" }, `${title} (${group.length})`));
+      group.forEach((i) => list.append(RENDER[i.kind](i)));
+    }
+  } else {
+    items.forEach((i) => list.append(RENDER[i.kind](i)));
+  }
+}
+
+async function loadDashboard() {
+  const d = await api("/api/dashboard");
+  document.getElementById("dash-note").textContent = d.note;
+  const t = d.totals;
+  const tile = (label, value, help) => el("div", { class: "tile" }, el("div", { class: "tile-label" }, label),
+    el("div", { class: "tile-value" + (Number(value) < 0 ? " neg" : "") }, money(value)), el("div", { class: "tile-help" }, help));
+  document.getElementById("tiles").replaceChildren(
+    tile("Contracts", t.contract, "all projects"), tile("Received", t.received, "payments in"),
+    tile("Pending", t.pending, "contract - received"), tile("Spent", t.spent, "filed receipts & invoices"),
+    tile("Profit so far", t.profit, "received - spent"));
+  const cols = [["name", "Project", false], ["client", "Client", false], ["contract", "Contract", true],
+    ["received", "Received", true], ["pending", "Pending", true], ["spent", "Spent", true],
+    ["profit", "Profit", true], ["unpaid_bills", "Bills still to pay", true], ["accepted_quotes", "Accepted quotes", true]];
+  document.getElementById("dash-table").replaceChildren(
+    el("thead", {}, el("tr", {}, cols.map(([, label, num]) => el("th", { class: num ? "num" : null }, label)))),
+    el("tbody", {}, d.projects.map((p) => el("tr", {}, cols.map(([k, , num]) =>
+      el("td", { class: (num ? "num" : "") + (num && Number(p[k]) < 0 ? " neg" : "") }, num ? money(p[k]) : p[k]))))),
+    el("tfoot", {}, el("tr", {}, el("td", {}, "Total"), el("td", {}, ""),
+      cols.slice(2).map(([k]) => el("td", { class: "num" }, money(t[k]))))));
+}
+
+async function loadLog() {
+  const rows = await api("/api/log?limit=200");
+  const fmt = (d) => typeof d === "object" && d ? Object.entries(d).map(([k, v]) => `${k}: ${v}`).join(" · ") : String(d ?? "");
+  document.getElementById("log-table").replaceChildren(
+    el("thead", {}, el("tr", {}, el("th", {}, "When"), el("th", {}, "Action"), el("th", {}, "Details"))),
+    el("tbody", {}, rows.length ? rows.map((r) => el("tr", {}, el("td", {}, r.created_at.replace("T", " ").slice(0, 19)),
+      el("td", {}, r.action), el("td", {}, fmt(r.details)))) : el("tr", {}, el("td", { colspan: 3 }, "Nothing logged yet."))));
+}
+
+async function refreshCounts() {
+  const info = await api("/api/info");
+  state.info = info;
+  state.projects = info.projects;
+  for (const k of ["receipts", "inbox"]) {
+    const c = document.getElementById(`count-${k}`);
+    c.textContent = info.counts[k];
+    c.classList.toggle("has", info.counts[k] > 0);
+  }
+  document.getElementById("demo-badge").hidden = !info.demo;
+}
+
+async function refresh() {
+  try {
+    await refreshCounts();
+    if (state.tab === "receipts" || state.tab === "inbox") await loadList(state.tab);
+    if (state.tab === "dashboard") await loadDashboard();
+    if (state.tab === "activity") await loadLog();
+    if (state.tab === "upload") fillPaymentProjects();
+  } catch (e) { toast(e.message, true); }
+}
+
+function showTab(tab) {
+  state.tab = tab;
+  document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+  document.querySelectorAll(".panel").forEach((p) => (p.hidden = p.id !== `tab-${tab}`));
+  refresh();
+}
+
+// ---------- upload + payment forms ----------
+function fillPaymentProjects(selected) {
+  const sel = document.getElementById("pay-project");
+  const keep = selected ?? sel.value;
+  sel.replaceChildren(el("option", { value: "" }, "- choose a project -"),
+    state.projects.filter((p) => p.id !== "overhead").map((p) => el("option", { value: p.id }, `${p.name} (${p.client})`)));
+  sel.value = keep || "";
+}
+
+function openPaymentForm(item) {
+  showTab("upload");
+  fillPaymentProjects(item.match && item.match.project_id);
+  document.getElementById("pay-email").value = item.payload.email_id || "";
+  document.getElementById("pay-note").value = `From email ${item.payload.email_id}: ${item.payload.summary || ""}`.slice(0, 300);
+  document.getElementById("pay-date").value = new Date().toISOString().slice(0, 10);
+  document.getElementById("pay-amount").focus();
+  toast("Type the amount you actually received, then create the card.");
+}
+
+function setupUpload() {
+  const drop = document.getElementById("drop");
+  const input = document.getElementById("files");
+  const list = document.getElementById("file-list");
+  const show = () => (list.textContent = Array.from(input.files).map((f) => f.name).join(", "));
+  input.addEventListener("change", show);
+  ["dragenter", "dragover"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); }));
+  ["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
+  drop.addEventListener("drop", (e) => { input.files = e.dataTransfer.files; show(); });
+
+  document.getElementById("upload-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!input.files.length) return toast("Choose at least one file", true);
+    const btn = document.getElementById("upload-btn");
+    const fd = new FormData();
+    Array.from(input.files).forEach((f) => fd.append("files", f));
+    fd.append("note", document.getElementById("upload-note").value);
+    btn.disabled = true; btn.textContent = "Reading...";
+    try {
+      const created = await api("/api/upload", { method: "POST", body: fd });
+      toast(`${created.length} receipt card(s) created`);
+      input.value = ""; list.textContent = "";
+      showTab("receipts");
+    } catch (err) { toast(err.message, true); }
+    finally { btn.disabled = false; btn.textContent = "Upload and read"; }
+  });
+
+  document.getElementById("payment-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await post("/api/payments", {
+        project_id: document.getElementById("pay-project").value,
+        amount: document.getElementById("pay-amount").value,
+        date: document.getElementById("pay-date").value,
+        method: document.getElementById("pay-method").value,
+        note: document.getElementById("pay-note").value,
+        email_id: document.getElementById("pay-email").value,
+      });
+      e.target.reset();
+      toast("Payment card created - confirm it in the Inbox");
+      showTab("inbox");
+    } catch (err) { toast(err.message, true); }
+  });
+}
+
+// ---------- start ----------
+document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
+document.querySelectorAll(".show-done").forEach((c) => c.addEventListener("change", () => {
+  state.showDone[c.dataset.tab] = c.checked; refresh();
+}));
+document.getElementById("sync-btn").addEventListener("click", async () => {
+  try {
+    const r = await post("/api/sync", {});
+    toast(r.added ? `${r.added} new card(s) loaded` : "No new items");
+    await refresh();
+  } catch (e) { toast(e.message, true); }
+});
+setupUpload();
+refresh();

@@ -1,0 +1,125 @@
+"""LangGraph pause/resume, the commit step, the ledger and the dashboard."""
+from decimal import Decimal
+
+import pytest
+
+from app import graph, ledger
+from app.guardrails import GuardrailError
+
+E03 = "receipt-E03-IMG-2201-jpg"
+
+
+def test_cards_wait_at_the_human_review_pause(queue):
+    g = graph.get_graph()
+    assert all(g.is_waiting(i.id) for i in queue.list_items())
+    assert ledger.read_rows("Expenses") == []          # nothing filed by the AI
+
+
+def test_e03_handoff_no_row_before_approval_exactly_one_after(queue):
+    """Person 2's handoff test (README_person2.md)."""
+    assert ledger.read_rows("Expenses") == []
+    with pytest.raises(GuardrailError):
+        queue.decide(E03, {"action": "send"})           # refused, card stays pending
+    assert ledger.read_rows("Expenses") == []
+    item = queue.decide(E03, {"action": "confirm", "project_id": "overhead", "edits": {"currency": "CAD"}})
+    assert item.status == "committed"
+    rows = ledger.read_rows("Expenses")
+    assert len(rows) == 1
+    row = rows[0]
+    assert (row["project"], row["vendor"], row["currency"], row["invoice_no"]) == \
+        ("overhead", "ESSO KITCHENER", "CAD", "E-4471")
+    assert Decimal(str(row["total"])) == Decimal("100.01") and Decimal(str(row["hst"])) == Decimal("11.51")
+    assert row["receipt_link"].startswith("Projects/Overhead/Receipts/")
+    with pytest.raises(GuardrailError):
+        queue.decide(E03, {"action": "confirm", "project_id": "overhead"})
+    assert len(ledger.read_rows("Expenses")) == 1
+
+
+def test_original_file_is_copied_not_moved(queue, demo_env):
+    from app.config import ROOT
+    queue.decide(E03, {"action": "confirm", "project_id": "overhead"})
+    assert (ROOT / "sample_inbox" / "attachments" / "IMG_2201.jpg").exists()
+    assert list((demo_env / "Projects" / "Overhead" / "Receipts").glob("*.jpg"))
+
+
+def test_same_invoice_twice_is_blocked(queue):
+    from app.models import ReviewItem
+    first = queue.get_item("receipt-E05-KL-20931-pdf")
+    queue.decide(first.id, {"action": "confirm", "project_id": "harper-deck"})
+    copy = ReviewItem(id="receipt-UPLOAD-KL", kind="receipt", payload=first.payload, match=first.match)
+    copy = queue._add(copy)
+    assert any("Possible duplicate" in f for f in copy.flags)
+    with pytest.raises(GuardrailError, match="already in the ledger"):
+        queue.decide(copy.id, {"action": "confirm", "project_id": "harper-deck"})
+    assert len(ledger.read_rows("Expenses")) == 1
+
+
+def test_discard_writes_nothing(queue):
+    item = queue.decide("receipt-E01-receipt-R-56204-pdf", {"action": "discard"})
+    assert item.status == "discarded" and ledger.read_rows("Expenses") == []
+    assert ledger.read_log()[0]["action"] == "receipt discarded"
+
+
+def test_paused_cards_survive_a_restart(queue):
+    graph.reset_graph()                                 # like stopping the server
+    item = queue.decide("receipt-E07-NC-1182-pdf", {"action": "confirm", "project_id": "osei-two-unit"})
+    assert item.status == "committed"
+
+
+def test_ask_project_choice_flows_to_the_receipt_card(queue, demo_env):
+    queue.decide("ask-E02", {"action": "assign", "project_id": "harper-deck"})
+    assert queue.get_item("receipt-E02-HD-7032-117730-pdf").match.project_id == "harper-deck"
+    assert "harper-deck" in (demo_env / "outputs" / "human_decisions.jsonl").read_text()
+
+
+def test_quotes_are_never_spent_and_summary_uses_person3_formulas(queue):
+    queue.decide("quote-E09", {"action": "accept", "project_id": "osei-two-unit"})
+    queue.decide("receipt-E07-NC-1182-pdf", {"action": "confirm", "project_id": "osei-two-unit"})
+    pay = queue.new_payment("osei-two-unit", "12000", "2026-11-01", "e-transfer", "rough-in draw")
+    with pytest.raises(GuardrailError):
+        queue.decide(pay.id, {"action": "confirm"})     # project must be chosen explicitly
+    queue.decide(pay.id, {"action": "confirm", "project_id": "osei-two-unit"})
+    osei = next(p for p in ledger.project_summaries()["projects"] if p["project_id"] == "osei-two-unit")
+    assert osei["spent"] == "4120.00"                   # only the invoice, not the quote
+    assert osei["accepted_quotes"] == "7684.00"
+    assert osei["received"] == "54000.00"               # 42000 registry + 12000 confirmed payment
+    assert osei["pending"] == "38000.00"                # 92000 - 54000
+    assert osei["profit"] == "49880.00"                 # 54000 - 4120
+    assert osei["unpaid_bills"] == "4120.00"
+
+
+def test_reply_is_saved_as_draft_and_never_sent(queue, demo_env):
+    item = queue.decide("email-E13", {"action": "save_draft", "reply_body": "Hi Tania, edited."})
+    assert item.outcome["draft"]["body"] == "Hi Tania, edited."
+    assert "approved_drafts.jsonl" in [p.name for p in (demo_env / "app_state").iterdir()]
+
+
+def test_suspicious_email_cannot_be_filed(queue):
+    for action in ("confirm", "save", "assign", "save_draft", "send"):
+        with pytest.raises(GuardrailError):
+            queue.decide("flag-E20", {"action": action, "project_id": "harper-deck"})
+    assert queue.decide("flag-E20", {"action": "dismiss"}).status == "discarded"
+    assert ledger.read_rows("Expenses") == []
+
+
+def test_workbook_keeps_person3_column_order(queue):
+    """Rows from Mandana's sheets.append_expense / Payslip.py still line up."""
+    import sheets
+    from app.config import settings
+    ledger.ensure_workbook()
+    sheets.FILE = str(settings.workbook)
+    sheets.append_expense({"project": "harper-deck", "vendor": "Worker A", "date": "2026-11-07", "total": 800})
+    harper = next(p for p in ledger.project_summaries()["projects"] if p["project_id"] == "harper-deck")
+    assert harper["spent"] == "800.00"
+
+
+def test_workbook_open_in_excel_gives_a_clear_message(queue, monkeypatch):
+    def locked(*a, **k):
+        raise PermissionError("locked")
+    ledger.ensure_workbook()
+    monkeypatch.setattr(ledger, "open", locked, raising=False)
+    with pytest.raises(GuardrailError, match="open in another program"):
+        queue.decide(E03, {"action": "confirm", "project_id": "overhead"})
+    monkeypatch.undo()
+    assert queue.get_item(E03).status == "pending"       # nothing half-done
+    assert queue.decide(E03, {"action": "confirm", "project_id": "overhead"}).status == "committed"

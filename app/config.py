@@ -1,0 +1,66 @@
+"""
+app/config.py - where the web app reads and writes its files (Person 4).
+
+Two ways to run:
+  * real mode  - reads Person 1 and Person 2 output files in outputs/ and writes the ledger to
+                 ERP_Data.xlsx and database.db in the project folder (the same files Person 3 uses).
+  * demo mode  - everything lives in demo_run/ (fictional demo data, safe to delete and rebuild).
+                 Start it with:  python -m app.run --demo
+
+Tests call settings.configure(tmp_path) so they never touch real files.
+"""
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent          # the project folder (where run_inbox.py lives)
+
+
+@dataclass
+class Settings:
+    root: Path = ROOT
+    base: Path = ROOT                                   # folder for everything the app writes
+    outputs: Path = field(default_factory=lambda: ROOT / "outputs")  # Person 1 + 2 output files
+    mode: str = os.getenv("PAPERTRAIL_MODE", "agent")   # Person 1 mode: agent / single / rules
+    suffix: str = os.getenv("PAPERTRAIL_SUFFIX", "")    # "" = sample inbox, "_gmail", "_unseen"
+    demo: bool = False
+    reviewer: str = os.getenv("PAPERTRAIL_REVIEWER", "owner")
+    gmail_drafts: bool = os.getenv("PAPERTRAIL_GMAIL_DRAFTS", "0") == "1"
+
+    # --- files the app writes (derived from base) ---
+    @property
+    def workbook(self) -> Path:          # Person 3's ledger (Mandana: sheets.py uses ERP_Data.xlsx)
+        return self.base / "ERP_Data.xlsx"
+
+    @property
+    def log_db(self) -> Path:            # Person 3's action log (Mandana: logger.py uses database.db)
+        return self.base / "database.db"
+
+    @property
+    def projects_dir(self) -> Path:      # filed documents: Projects/<Project>/Receipts|Quotes
+        return self.base / "Projects"
+
+    @property
+    def state_dir(self) -> Path:         # the app's own state: review queue + LangGraph checkpoints
+        return self.base / "app_state"
+
+    @property
+    def uploads_dir(self) -> Path:
+        return self.state_dir / "uploads"
+
+    def configure(self, base: Path, outputs: Path | None = None, demo: bool = False,
+                  suffix: str | None = None, mode: str | None = None):
+        self.base = Path(base)
+        self.outputs = Path(outputs) if outputs else self.base / "outputs"
+        self.demo = demo
+        if suffix is not None:
+            self.suffix = suffix
+        if mode is not None:
+            self.mode = mode
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+
+
+settings = Settings()
+
+DEMO_BASE = ROOT / "demo_run"

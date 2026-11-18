@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PaperTrail ERP</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">PT</span>
+      <div>
+        <div class="brand-name">PaperTrail</div>
+        <div class="brand-sub">Noble Nest Inc. · receipts &amp; email review</div>
+      </div>
+      <span id="demo-badge" class="badge demo" hidden>DEMO DATA</span>
+    </div>
+    <div class="top-actions">
+      <button id="sync-btn" class="btn">Load new items</button>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-tab="receipts">Receipts <span class="count" id="count-receipts">0</span></button>
+    <button class="tab" data-tab="inbox">Inbox <span class="count" id="count-inbox">0</span></button>
+    <button class="tab" data-tab="upload">Upload</button>
+    <button class="tab" data-tab="dashboard">Dashboard</button>
+    <button class="tab" data-tab="activity">Activity log</button>
+  </nav>
+
+  <div class="rule-banner">Nothing is filed or sent without your click. This app has no send button: replies go to Drafts and you send them from Gmail.</div>
+
+  <main>
+    <section id="tab-receipts" class="panel">
+      <div class="panel-head">
+        <h1>Receipts &amp; invoices</h1>
+        <label class="toggle"><input type="checkbox" class="show-done" data-tab="receipts"> Show completed</label>
+      </div>
+      <div class="cards" id="list-receipts"></div>
+    </section>
+
+    <section id="tab-inbox" class="panel" hidden>
+      <div class="panel-head">
+        <h1>Inbox</h1>
+        <label class="toggle"><input type="checkbox" class="show-done" data-tab="inbox"> Show completed</label>
+      </div>
+      <div class="cards" id="list-inbox"></div>
+    </section>
+
+    <section id="tab-upload" class="panel" hidden>
+      <div class="panel-head"><h1>Upload receipts</h1></div>
+      <div class="two-col">
+        <form id="upload-form" class="box">
+          <label class="drop" id="drop">
+            <input type="file" id="files" name="files" multiple accept=".pdf,.jpg,.jpeg,.png,.webp">
+            <span class="drop-title">Drop receipt photos or PDFs here</span>
+            <span class="muted">or click to choose · up to 20 files · 15 MB each</span>
+            <span id="file-list" class="file-list"></span>
+          </label>
+          <label class="field">Job / note (optional, helps choose the project)
+            <input type="text" id="upload-note" maxlength="300" placeholder="e.g. Tania basement job">
+          </label>
+          <button class="btn primary" type="submit" id="upload-btn">Upload and read</button>
+          <p class="muted small">Each file becomes a receipt card. The AI reads it, code checks the amounts, and you confirm.</p>
+        </form>
+
+        <form id="payment-form" class="box">
+          <h2>Record a payment received</h2>
+          <label class="field">Project <select id="pay-project" required></select></label>
+          <label class="field">Amount received (CAD) <input type="text" id="pay-amount" inputmode="decimal" required placeholder="e.g. 12000.00"></label>
+          <label class="field">Date <input type="date" id="pay-date"></label>
+          <label class="field">Method <input type="text" id="pay-method" placeholder="e-transfer"></label>
+          <label class="field">Note <input type="text" id="pay-note" maxlength="300"></label>
+          <input type="hidden" id="pay-email">
+          <button class="btn primary" type="submit">Create payment card</button>
+          <p class="muted small">This creates a card in the Inbox. The payment is only recorded when you confirm it there.</p>
+        </form>
+      </div>
+    </section>
+
+    <section id="tab-dashboard" class="panel" hidden>
+      <div class="panel-head"><h1>Project dashboard</h1><span class="muted small" id="dash-note"></span></div>
+      <div class="tiles" id="tiles"></div>
+      <div class="table-wrap"><table id="dash-table" class="table"></table></div>
+    </section>
+
+    <section id="tab-activity" class="panel" hidden>
+      <div class="panel-head"><h1>Activity log</h1><span class="muted small">Every decision is recorded. Append-only.</span></div>
+      <div class="table-wrap"><table id="log-table" class="table"></table></div>
+    </section>
+  </main>
+
+  <div id="toasts" aria-live="polite"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

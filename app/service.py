@@ -1,0 +1,245 @@
+"""
+app/service.py - the review queue: loads cards, starts their paused LangGraph runs, handles clicks.
+
+The queue index (app_state/queue.db) is only a fast list for the web page. The decision itself
+always goes through the LangGraph run of that card (app/graph.py).
+"""
+
+import json
+import re
+import sqlite3
+import threading
+import uuid
+from datetime import date
+from pathlib import Path
+
+from . import adapters, ledger
+from .config import ROOT, settings
+from .graph import get_graph
+from .guardrails import GuardrailError, clean_text
+from .models import MatchSuggestion, ReviewItem
+
+_lock = threading.Lock()
+
+UPLOAD_TYPES = {".pdf", ".jpg", ".jpeg", ".png", ".webp"}
+MAX_UPLOAD_BYTES = 15 * 1024 * 1024
+
+
+# ---------------------------------------------------------------------------------------
+# Queue index
+# ---------------------------------------------------------------------------------------
+
+def _db() -> sqlite3.Connection:
+    settings.state_dir.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(settings.state_dir / "queue.db")
+    conn.execute("CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY, kind TEXT, status TEXT, "
+                 "created_at TEXT, data TEXT)")
+    return conn
+
+
+def _save(item: ReviewItem) -> None:
+    with _db() as conn:
+        conn.execute("INSERT OR REPLACE INTO items VALUES (?,?,?,?,?)",
+                     (item.id, item.kind, item.status, item.created_at, item.model_dump_json()))
+
+
+def get_item(item_id: str) -> ReviewItem | None:
+    with _db() as conn:
+        row = conn.execute("SELECT data FROM items WHERE id=?", (item_id,)).fetchone()
+    return ReviewItem.model_validate_json(row[0]) if row else None
+
+
+def list_items(kinds: set[str] | None = None, include_done: bool = False) -> list[ReviewItem]:
+    with _db() as conn:
+        rows = conn.execute("SELECT data FROM items ORDER BY created_at, id").fetchall()
+    items = [ReviewItem.model_validate_json(r[0]) for r in rows]
+    return [i for i in items if (not kinds or i.kind in kinds)
+            and (include_done or i.status == "pending")]
+
+
+def counts() -> dict:
+    with _db() as conn:
+        rows = conn.execute("SELECT kind, COUNT(*) FROM items WHERE status='pending' GROUP BY kind").fetchall()
+    c = dict(rows)
+    return {"receipts": c.get("receipt", 0),
+            "inbox": sum(v for k, v in c.items() if k != "receipt")}
+
+
+def _add(item: ReviewItem) -> ReviewItem:
+    """New card: start its LangGraph run (it pauses at human_review) and index it."""
+    state = get_graph().start(item)
+    item = ReviewItem.model_validate(state["item"])
+    _save(item)
+    return item
+
+
+# ---------------------------------------------------------------------------------------
+# Sync from Person 1 and Person 2 output files
+# ---------------------------------------------------------------------------------------
+
+def sync() -> dict:
+    """Load new cards from the output files. Cards already in the queue are left as they are."""
+    added, skipped = [], 0
+    with _lock:
+        with _db() as conn:
+            known = {r[0] for r in conn.execute("SELECT id FROM items")}
+        for item in adapters.all_cards():
+            if item.id in known:
+                skipped += 1
+                continue
+            added.append(_add(item).id)
+    return {"added": len(added), "already_in_queue": skipped, "ids": added}
+
+
+# ---------------------------------------------------------------------------------------
+# The human click
+# ---------------------------------------------------------------------------------------
+
+def decide(item_id: str, decision: dict) -> ReviewItem:
+    with _lock:
+        item = get_item(item_id)
+        if item is None:
+            raise KeyError(item_id)
+        if item.status != "pending":
+            raise GuardrailError(f"This card is already {item.status}")
+        decision = {**decision, "reviewer": settings.reviewer}
+        state = get_graph().resume(item_id, decision)
+        if state.get("error"):
+            raise GuardrailError(state["error"])          # the card stays pending
+        item = ReviewItem.model_validate(state["item"])
+        _save(item)
+
+        # Human chose the project for an email: use it as the default on that email's receipt cards.
+        if item.kind == "ask_project" and item.status == "committed":
+            pid = item.outcome.get("project_id")
+            for other in list_items({"receipt"}):
+                if other.payload.get("email_id") == item.payload.get("email_id") and \
+                        not (other.match and other.match.project_id):
+                    _save(other.model_copy(update={"match": MatchSuggestion(
+                        project_id=pid, reason="chosen by a human on the Inbox tab")}))
+        return item
+
+
+# ---------------------------------------------------------------------------------------
+# Upload channel (ERP page): file -> page images -> Person 2 extraction -> receipt card
+# ---------------------------------------------------------------------------------------
+
+def _extract(image: Path):
+    """Person 2's vision extraction. Any failure (no API key, network, bad JSON) returns an error."""
+    try:
+        from extract_receipt import extract_receipt
+        return extract_receipt(image), None
+    except SystemExit as e:                     # triage.get_client_and_model() exits if no key
+        return None, f"AI not configured ({e})"
+    except Exception as e:
+        return None, f"{type(e).__name__}: {str(e)[:150]}"
+
+
+def upload(files: list[tuple[str, bytes]], note: str = "", extractor=None) -> list[ReviewItem]:
+    """Batch upload: one receipt card per file. Nothing is filed until a human confirms."""
+    from pdf_to_images import to_images           # Person 1
+    from project_matching import match_project    # Person 2
+
+    extractor = extractor or _extract
+    note = clean_text(note, 300)
+    created = []
+    for name, content in files:
+        safe = re.sub(r"[^A-Za-z0-9._-]", "_", Path(name or "upload").name)[:80] or "upload"
+        ext = Path(safe).suffix.lower()
+        if ext not in UPLOAD_TYPES:
+            raise GuardrailError(f"{name}: only PDF, JPG, PNG or WEBP files")
+        if len(content) > MAX_UPLOAD_BYTES:
+            raise GuardrailError(f"{name}: file is larger than 15 MB")
+        if ext == ".pdf" and not content.startswith(b"%PDF"):
+            raise GuardrailError(f"{name}: this is not a real PDF file")
+
+        upload_id = "UP" + uuid.uuid4().hex[:8].upper()
+        folder = settings.uploads_dir / upload_id
+        folder.mkdir(parents=True, exist_ok=True)
+        src = folder / safe
+        src.write_bytes(content)
+
+        record = {"email_id": upload_id, "source_file": safe, "review_status": "pending",
+                  "extraction_method": "vision_model", "source_path": str(src),
+                  "review_id": f"receipt-{upload_id}-{re.sub(r'[^A-Za-z0-9]+', '-', safe)[:40]}"}
+        warnings = []
+        try:
+            images = to_images(src, folder / "pages")
+        except Exception as e:
+            images, record["error"] = [], f"could not read the file ({e})"
+        record["images"] = [str(p) for p in images]
+        if len(images) > 1:
+            warnings.append(f"The file has {len(images)} pages; only page 1 was read - check the rest")
+
+        receipt = None
+        if images:
+            receipt, err = extractor(images[0])
+            if err:
+                record["error"] = err
+        if receipt is not None:
+            record["receipt"] = receipt.model_dump(mode="json")
+            record["processing_status"] = "ok"
+            context = f"{note}\n{safe}\n{receipt.supplier or ''}"
+        else:
+            record["receipt"] = None
+            record["processing_status"] = "error"
+            context = f"{note}\n{safe}"
+        record["warnings"] = warnings
+        record["project_match"] = match_project(context)
+
+        item = adapters.receipt_card(record, {}, {})
+        item = item.model_copy(update={"source": "upload",
+                                       "payload": {**item.payload, "upload_note": note}})
+        with _lock:
+            created.append(_add(item))
+    return created
+
+
+# ---------------------------------------------------------------------------------------
+# Payments (typed in by a human; still a card that must be confirmed)
+# ---------------------------------------------------------------------------------------
+
+def new_payment(project_id: str, amount: str, when: str = "", method: str = "",
+                note: str = "", email_id: str = "") -> ReviewItem:
+    if project_id and project_id not in ledger.project_ids():
+        raise GuardrailError(f"Unknown project '{project_id}'")
+    when = when or date.today().isoformat()
+    try:
+        date.fromisoformat(when)
+    except ValueError:
+        raise GuardrailError("date must be YYYY-MM-DD")
+    item = ReviewItem(
+        id=f"payment-{uuid.uuid4().hex[:8]}", kind="payment", source=f"email:{email_id}" if email_id else "manual",
+        title=f"Payment received - {ledger.project_name(project_id) if project_id else 'choose project'}",
+        payload={"amount": clean_text(amount, 30), "date": when, "method": clean_text(method, 60),
+                 "note": clean_text(note, 300), "email_id": email_id},
+        match=MatchSuggestion(project_id=project_id or None, reason="entered by a human"))
+    with _lock:
+        return _add(item)
+
+
+# ---------------------------------------------------------------------------------------
+# Files shown on cards (page images, original documents) - only from allowed folders
+# ---------------------------------------------------------------------------------------
+
+def safe_file(path_text: str) -> Path | None:
+    if not path_text:
+        return None
+    p = Path(path_text)
+    p = (p if p.is_absolute() else ROOT / p).resolve()
+    allowed = [ROOT.resolve(), settings.base.resolve()]
+    if not any(p.is_relative_to(a) for a in allowed):
+        return None
+    if p.suffix.lower() not in UPLOAD_TYPES or not p.exists():
+        return None
+    return p
+
+
+def item_file(item_id: str, which: str = "image", index: int = 0) -> Path | None:
+    item = get_item(item_id)
+    if not item:
+        return None
+    if which == "source":
+        return safe_file(item.payload.get("source_path", ""))
+    images = item.payload.get("images") or []
+    return safe_file(images[index]) if 0 <= index < len(images) else None

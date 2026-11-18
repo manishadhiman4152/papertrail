@@ -1,0 +1,162 @@
+"""
+app/main.py - the PaperTrail ERP web app (FastAPI backend, Person 4).
+
+Run it with:   python -m app.run            (real outputs/ from Person 1 and 2)
+               python -m app.run --demo     (fictional demo data, nothing real touched)
+Then open http://127.0.0.1:8000
+
+There is deliberately NO endpoint that sends, forwards, deletes or pays anything.
+"""
+
+from pathlib import Path
+
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from . import ledger, service
+from .config import settings
+from .guardrails import ALLOWED_ACTIONS, GuardrailError
+
+STATIC = Path(__file__).parent / "static"
+
+app = FastAPI(title="PaperTrail ERP", docs_url="/api/docs", redoc_url=None)
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    # Untrusted email text can never run as code in the page: no inline scripts, no outside sources.
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
+        "object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+@app.exception_handler(GuardrailError)
+async def guardrail_error(request: Request, exc: GuardrailError):
+    return JSONResponse(status_code=400, content={"error": str(exc)})
+
+
+# ---- pages -----------------------------------------------------------------------------
+
+@app.get("/", include_in_schema=False)
+def index():
+    return FileResponse(STATIC / "index.html")
+
+
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+
+# ---- review queue ----------------------------------------------------------------------
+
+TABS = {"receipts": {"receipt"}, "inbox": {"email", "quote", "flag", "ask_project", "payment"}}
+
+
+@app.get("/api/info")
+def info():
+    return {"demo": settings.demo, "mode": settings.mode, "suffix": settings.suffix,
+            "reviewer": settings.reviewer, "counts": service.counts(),
+            "allowed_actions": {k: sorted(v) for k, v in ALLOWED_ACTIONS.items()},
+            "projects": [{"id": p["id"], "name": p["name"], "client": p["client"]}
+                         for p in ledger.load_registry()],
+            "gmail_drafts": settings.gmail_drafts}
+
+
+@app.post("/api/sync")
+def sync():
+    return service.sync()
+
+
+@app.get("/api/items")
+def items(tab: str = "receipts", done: bool = False):
+    if tab not in TABS:
+        raise HTTPException(404, "unknown tab")
+    return [i.model_dump(mode="json") for i in service.list_items(TABS[tab], include_done=done)]
+
+
+@app.get("/api/items/{item_id}")
+def item(item_id: str):
+    i = service.get_item(item_id)
+    if not i:
+        raise HTTPException(404, "card not found")
+    return i.model_dump(mode="json")
+
+
+class ActionBody(BaseModel):
+    action: str
+    project_id: str | None = None
+    edits: dict = {}
+    reply_body: str | None = None
+
+
+@app.post("/api/items/{item_id}/action")
+def act(item_id: str, body: ActionBody):
+    try:
+        item = service.decide(item_id, body.model_dump())
+    except KeyError:
+        raise HTTPException(404, "card not found")
+    return item.model_dump(mode="json")
+
+
+@app.get("/api/items/{item_id}/image/{index}")
+def item_image(item_id: str, index: int = 0):
+    p = service.item_file(item_id, "image", index)
+    if not p:
+        raise HTTPException(404, "no image")
+    return FileResponse(p)
+
+
+@app.get("/api/items/{item_id}/source")
+def item_source(item_id: str):
+    p = service.item_file(item_id, "source")
+    if not p:
+        raise HTTPException(404, "no file")
+    return FileResponse(p, filename=p.name)
+
+
+# ---- upload and payments ---------------------------------------------------------------
+
+@app.post("/api/upload")
+async def upload(files: list[UploadFile] = File(...), note: str = Form("")):
+    if len(files) > 20:
+        raise GuardrailError("Upload at most 20 files at a time")
+    data = [(f.filename or "upload", await f.read()) for f in files]
+    created = service.upload(data, note)
+    return [i.model_dump(mode="json") for i in created]
+
+
+class PaymentBody(BaseModel):
+    project_id: str = ""
+    amount: str
+    date: str = ""
+    method: str = ""
+    note: str = ""
+    email_id: str = ""
+
+
+@app.post("/api/payments")
+def payment(body: PaymentBody):
+    return service.new_payment(**body.model_dump()).model_dump(mode="json")
+
+
+# ---- dashboard and log -----------------------------------------------------------------
+
+@app.get("/api/dashboard")
+def dashboard():
+    return ledger.project_summaries()
+
+
+@app.get("/api/log")
+def action_log(limit: int = 100):
+    return ledger.read_log(min(max(limit, 1), 500))
+
+
+@app.get("/api/ledger/{sheet}")
+def ledger_rows(sheet: str):
+    if sheet not in ledger.SHEETS:
+        raise HTTPException(404, "unknown sheet")
+    return ledger.read_rows(sheet)
