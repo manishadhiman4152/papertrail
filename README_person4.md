@@ -38,7 +38,7 @@ Click **Load new items** in the app whenever the agents have produced new output
 ```powershell
 python -m pytest
 ```
-65 tests, about 20 seconds, no API key needed.
+64 tests, about 20 seconds, no API key needed.
 
 If PowerShell refuses to activate the venv: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
 
