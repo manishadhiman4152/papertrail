@@ -38,7 +38,7 @@ Click **Load new items** in the app whenever the agents have produced new output
 ```powershell
 python -m pytest
 ```
-52 tests, about 15 seconds, no API key needed.
+55 tests, about 15 seconds, no API key needed.
 
 If PowerShell refuses to activate the venv: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
 
@@ -63,8 +63,10 @@ only action in the app that leaves the company, so it has the strictest rules:
 - **Only to the person who wrote**: the recipient is the email's sender and cannot be typed or changed.
   A draft addressed to anyone else is refused.
 - **No blanks**: refused while the draft still has `{placeholders}` that the code did not fill.
-- **Unknown address** (e.g. E16, a client writing from a new address): the owner must tick
-  "I checked this is really the client".
+- **Unknown address** (e.g. E16, a client writing from a new address): the card shows a
+  "Before sending" box. Step 1: tick "I checked: this is really <client>". Step 2: **Fill in the
+  amounts from the project records** - Person 1 left `{contract_total}` etc. blank on purpose; code
+  fills them from the same figures as the Dashboard (never the AI). Or delete those words.
 - **Text aimed at an AI** in the email: Send is disabled; reply from Gmail yourself.
 - **Never twice**, logged with who sent it, and the reply goes into the same Gmail conversation.
 - Suspicious (red) cards, receipts, quotes and payments have no send of any kind.

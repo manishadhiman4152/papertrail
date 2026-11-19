@@ -273,22 +273,57 @@ function emailCard(item) {
   const confirmBox = el("div", { class: "send-confirm", hidden: true },
     el("div", {}, el("b", {}, `Send this reply to ${e.sender_email || "the sender"}?`),
       " It cannot be undone." + (demo ? " (Demo: nothing really leaves.)" : "")),
-    unverified ? el("label", { class: "check" }, checkBox,
-      " I checked this is really the client (the address is not the one on file)") : null,
+    unverified ? el("div", { class: "small" }, "Sender checked: ", checkBox.checked ? "yes" : "no") : null,
     el("div", { class: "btn-row" },
       el("button", { class: "btn primary", onclick: () => act(item, { action: "send_reply", reply_body: textarea.value,
         confirm_send: true, sender_checked: checkBox.checked }, "Send") }, "Yes, send it"),
       el("button", { class: "btn quiet", onclick: () => { confirmBox.hidden = true; sendBtn.disabled = false; } }, "Cancel")));
 
   const blanks = () => (textarea ? (textarea.value.match(/\{[a-z_]+\}/g) || []) : []);
+
+  // ---- "what to do" panel under the warnings: check the sender, then fill the amounts ----
+  const firstName = (e.sender_name || "the client").split(" ")[0];
+  const fillBtn = el("button", { class: "btn", type: "button", disabled: unverified, onclick: async () => {
+    try {
+      const r = await post(`/api/items/${encodeURIComponent(item.id)}/fill-amounts`,
+        { body: textarea.value, sender_checked: checkBox.checked });
+      textarea.value = r.body;
+      textarea.dispatchEvent(new Event("input"));
+      toast("Filled from the project records: " + Object.entries(r.values).map(([k, v]) => `${k.replace(/_/g, " ")} ${v}`).join(", "));
+    } catch (err) { toast(err.message, true); }
+  } }, "Fill in the amounts from the project records");
+  const fillRow = el("div", { class: "todo-step" },
+    el("span", { class: "step-no" }, unverified ? "2" : "1"),
+    el("div", {},
+      el("div", {}, el("b", {}, "Missing amounts. "),
+        "The draft has blanks like {contract_total}. The figures come from the project records ",
+        `(${projectName(item.match && item.match.project_id)} on the Dashboard), never from the AI. `,
+        "Fill them in, or delete those words from the draft."),
+      el("div", { class: "btn-row" }, fillBtn)));
+  checkBox.addEventListener("change", () => {
+    fillBtn.disabled = !checkBox.checked;
+    confirmBox.querySelector(".small") && (confirmBox.querySelector(".small").textContent = "Sender checked: " + (checkBox.checked ? "yes" : "no"));
+  });
+  const checkRow = unverified ? el("div", { class: "todo-step" },
+    el("span", { class: "step-no" }, "1"),
+    el("div", {},
+      el("div", {}, el("b", {}, "Check the sender. "),
+        `${e.sender_email} is not the address on file for ${firstName}. Make sure it is really them `,
+        "(for example, call or text them, or check an earlier email from this address)."),
+      el("label", { class: "check" }, checkBox, ` I checked: this is really ${firstName}`))) : null;
+  const todo = (unverified || blanks().length) && pending
+    ? el("div", { class: "todo" }, el("div", { class: "todo-title" }, "Before sending"), checkRow,
+        blanks().length ? fillRow : null)
+    : null;
   const sendBtn = d ? el("button", { class: "btn primary", onclick: () => {
     const b = blanks();
-    if (b.length) { toast(`Fill or remove ${[...new Set(b)].join(", ")} before sending`, true); return; }
+    if (b.length) { toast(`Fill in or delete ${[...new Set(b)].join(", ")} first - see "Before sending" on the card`, true); return; }
+    if (unverified && !checkBox.checked) { toast(`Tick "I checked: this is really ${firstName}" first - see "Before sending" on the card`, true); return; }
     confirmBox.hidden = false; sendBtn.disabled = true;
   } }, demo ? "Send (demo)" : "Send") : null;
   const refreshBlanks = () => {
     const b = [...new Set(blanks())];
-    blanksNote.textContent = b.length ? `Blanks to fill before sending: ${b.join(", ")}` : "";
+    blanksNote.textContent = b.length ? `Blanks to fill before sending: ${b.join(", ")} - see "Before sending" below` : "";
   };
   if (textarea) { textarea.addEventListener("input", refreshBlanks); refreshBlanks(); }
   if (sendBtn && (aiText || !sendOn)) {
@@ -310,7 +345,8 @@ function emailCard(item) {
           "amounts filled in by code from the project records" : "no amounts in this draft")),
       el("label", { class: "field wide" }, "Edit before sending", textarea),
       blanksNote,
-      flagList(d.flags)) : el("p", { class: "muted" }, "No reply draft for this email."),
+      flagList(d.flags),
+      todo) : el("p", { class: "muted" }, "No reply draft for this email."),
     pending ? el("div", { class: "btn-row" },
       sendBtn,
       d ? el("button", { class: "btn", onclick: () => act(item, { action: "save_draft", reply_body: textarea.value }, "Save as draft") },

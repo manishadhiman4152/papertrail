@@ -122,3 +122,26 @@ def test_reply_threads_under_the_original_gmail_message(demo_env):
     (settings.outputs / "gmail_seen_agent.json").write_text(json.dumps({"18f2abc": "G-18f2abc0"}))
     assert gmail_client.gmail_id_for("G-18f2abc0") == "18f2abc"
     assert gmail_client.gmail_id_for("E13") is None
+
+
+def test_amounts_are_filled_only_after_the_sender_check(queue):
+    body = queue.get_item("email-E16").payload["draft"]["body"]
+    with pytest.raises(GuardrailError, match="First tick"):
+        queue.fill_amounts("email-E16", body, sender_checked=False)
+    r = queue.fill_amounts("email-E16", body, sender_checked=True)
+    assert r["values"] == {"contract_total": "$92,000.00"} and "{contract_total}" not in r["body"]
+    assert ledger.read_log()[0]["action"] == "reply amounts filled"
+    item = queue.decide("email-E16", {**SEND, "reply_body": r["body"], "sender_checked": True})
+    assert item.status == "committed"
+
+
+def test_filled_amounts_include_payments_confirmed_in_the_app(queue):
+    pay = queue.new_payment("osei-two-unit", "12000", "2026-10-07", "e-transfer", "E15")
+    queue.decide(pay.id, {"action": "confirm", "project_id": "osei-two-unit"})
+    r = queue.fill_amounts("email-E16", "Received {amount_received}, left {balance_pending}.", True)
+    assert r["body"] == "Received $54,000.00, left $38,000.00."
+
+
+def test_unknown_blanks_are_refused(queue):
+    with pytest.raises(GuardrailError, match="Unknown blank"):
+        queue.fill_amounts("email-E14", "Your discount is {discount}", True)

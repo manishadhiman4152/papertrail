@@ -243,3 +243,41 @@ def item_file(item_id: str, which: str = "image", index: int = 0) -> Path | None
         return safe_file(item.payload.get("source_path", ""))
     images = item.payload.get("images") or []
     return safe_file(images[index]) if 0 <= index < len(images) else None
+
+
+# ---------------------------------------------------------------------------------------
+# Reply drafts: fill the money blanks once a human has checked the sender
+# ---------------------------------------------------------------------------------------
+
+BLANK_SOURCE = {"contract_total": "contract", "amount_received": "received", "balance_pending": "pending"}
+
+
+def fill_amounts(item_id: str, body: str, sender_checked: bool) -> dict:
+    """Person 1 leaves {contract_total} etc. blank when the sender's address is not on file, so no
+    balance goes to a stranger. After the owner confirms it is really the client, code fills them
+    from the project records (the same figures as the Dashboard). The AI never writes the numbers."""
+    from reply_drafts import money                     # Person 1's money format
+    from .guardrails import PLACEHOLDER, UNVERIFIED_SENDER
+
+    item = get_item(item_id)
+    if item is None or item.kind != "email":
+        raise KeyError(item_id)
+    if item.status != "pending":
+        raise GuardrailError(f"This card is already {item.status}")
+    if any(UNVERIFIED_SENDER in f for f in item.flags) and not sender_checked:
+        raise GuardrailError("First tick 'I checked this is really the client'")
+    pid = item.match.project_id if item.match else None
+    if not pid:
+        raise GuardrailError("No project is linked to this email, so there are no figures to fill in")
+    body = clean_text(body, 10000)
+    blanks = sorted({b.strip("{}") for b in PLACEHOLDER.findall(body)})
+    unknown = [b for b in blanks if b not in BLANK_SOURCE]
+    if unknown:
+        raise GuardrailError(f"Unknown blank(s): {', '.join('{' + u + '}' for u in unknown)} - edit them out")
+    row = next(p for p in ledger.project_summaries()["projects"] if p["project_id"] == pid)
+    values = {b: money(row[BLANK_SOURCE[b]]) for b in blanks}
+    for b, v in values.items():
+        body = body.replace("{" + b + "}", v)
+    ledger.log("reply amounts filled", {"review_id": item_id, "project": pid, "filled": values,
+                                        "sender_checked": sender_checked, "by": settings.reviewer})
+    return {"body": body, "values": values, "project_id": pid}

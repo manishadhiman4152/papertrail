@@ -106,6 +106,20 @@ def act(item_id: str, body: ActionBody):
     return item.model_dump(mode="json")
 
 
+class FillBody(BaseModel):
+    body: str
+    sender_checked: bool = False
+
+
+@app.post("/api/items/{item_id}/fill-amounts")
+def fill_amounts(item_id: str, body: FillBody):
+    """Fills the money blanks in a reply draft from the project records. Sends nothing."""
+    try:
+        return service.fill_amounts(item_id, body.body, body.sender_checked)
+    except KeyError:
+        raise HTTPException(404, "card not found")
+
+
 @app.get("/api/items/{item_id}/image/{index}")
 def item_image(item_id: str, index: int = 0):
     p = service.item_file(item_id, "image", index)
