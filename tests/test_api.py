@@ -94,3 +94,23 @@ def test_files_outside_the_project_cannot_be_read(client):
     from app import service
     assert service.safe_file("/etc/passwd") is None
     assert service.safe_file("../../../../etc/hosts") is None
+
+
+def test_payment_form_creates_a_card_that_must_be_confirmed(client):
+    r = client.post("/api/payments", json={"project_id": "osei-two-unit", "amount": "12000",
+                                           "date": "2026-10-07", "method": "e-transfer",
+                                           "note": "From email E15", "email_id": "E15"})
+    assert r.status_code == 200, r.text
+    card = r.json()
+    assert card["kind"] == "payment" and card["status"] == "pending" and card["payload"]["date"] == "2026-10-07"
+    assert client.get("/api/ledger/Payments").json() == []          # nothing recorded yet
+    r = client.post(f"/api/items/{card['id']}/action", json={"action": "confirm", "project_id": "osei-two-unit"})
+    assert r.status_code == 200
+    assert [p["amount"] for p in client.get("/api/ledger/Payments").json()] == [12000.0]
+    r = client.post("/api/payments", json={"project_id": "osei-two-unit", "amount": "5", "date": "07/10/2026"})
+    assert r.status_code == 400
+
+
+def test_project_list_for_the_forms(client):
+    ids = [p["id"] for p in client.get("/api/info").json()["projects"]]
+    assert {"tania-basement", "harper-deck", "osei-two-unit"} <= set(ids)

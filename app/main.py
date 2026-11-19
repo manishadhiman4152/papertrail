@@ -144,7 +144,9 @@ class PaymentBody(BaseModel):
 
 @app.post("/api/payments")
 def payment(body: PaymentBody):
-    return service.new_payment(**body.model_dump()).model_dump(mode="json")
+    item = service.new_payment(project_id=body.project_id, amount=body.amount, when=body.date,
+                               method=body.method, note=body.note, email_id=body.email_id)
+    return item.model_dump(mode="json")
 
 
 # ---- dashboard and log -----------------------------------------------------------------

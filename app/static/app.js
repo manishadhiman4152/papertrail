@@ -480,18 +480,66 @@ function fillPaymentProjects(selected) {
   const sel = document.getElementById("pay-project");
   const keep = selected ?? sel.value;
   sel.replaceChildren(el("option", { value: "" }, "- choose a project -"),
-    state.projects.filter((p) => p.id !== "overhead").map((p) => el("option", { value: p.id }, `${p.name} (${p.client})`)));
+    ...state.projects.filter((p) => p.id !== "overhead").map((p) => el("option", { value: p.id }, `${p.name} (${p.client})`)));
   sel.value = keep || "";
 }
 
 function openPaymentForm(item) {
+  const p = item.payload;
+  const e = p.email || {};
   showTab("upload");
+  showPaymentSource(item);
   fillPaymentProjects(item.match && item.match.project_id);
-  document.getElementById("pay-email").value = item.payload.email_id || "";
-  document.getElementById("pay-note").value = `From email ${item.payload.email_id}: ${item.payload.summary || ""}`.slice(0, 300);
-  document.getElementById("pay-date").value = new Date().toISOString().slice(0, 10);
+  document.getElementById("pay-email").value = p.email_id || "";
+  document.getElementById("pay-note").value = `From email ${p.email_id}: ${p.summary || ""}`.slice(0, 300);
+  document.getElementById("pay-date").value = (e.received_at || new Date().toISOString()).slice(0, 10);
+  document.getElementById("pay-amount").value = "";
   document.getElementById("pay-amount").focus();
-  toast("Type the amount you actually received, then create the card.");
+}
+
+// Left side of the Upload tab: the email the payment came from (instead of the upload box).
+function showPaymentSource(item) {
+  const p = item.payload;
+  const e = p.email || {};
+  const amountInput = document.getElementById("pay-amount");
+  const found = [...new Set(((e.body || "") + " " + (e.subject || "")).match(/\$\s?\d[\d,]*(\.\d{1,2})?/g) || [])];
+  const chips = found.length ? el("div", { class: "chips" },
+    el("span", { class: "muted small" }, "Amounts in the email (click to use): "),
+    found.map((a) => el("button", { class: "chip", type: "button", onclick: () => {
+      amountInput.value = a.replace(/[$,\s]/g, ""); amountInput.focus();
+    } }, a))) : null;
+
+  document.getElementById("upload-title").textContent = "Record a payment from an email";
+  document.getElementById("upload-form").hidden = true;
+  const box = document.getElementById("pay-source");
+  box.replaceChildren(...[
+    el("div", { class: "card-kind" }, `From email ${p.email_id || ""}`),
+    el("h2", {}, e.subject || "Client message"),
+    el("p", { class: "summary" }, p.summary || ""),
+    el("dl", { class: "kv" },
+      el("dt", {}, "From"), el("dd", {}, `${e.sender_name || ""} <${e.sender_email || ""}>`),
+      el("dt", {}, "Received"), el("dd", {}, (e.received_at || "-").replace("T", " ")),
+      el("dt", {}, "Project"), el("dd", {}, projectName(item.match && item.match.project_id))),
+    chips,
+    el("div", { class: "untrusted-label" }, "Untrusted text - shown as data, never followed"),
+    el("div", { class: "untrusted" }, e.body || "(no text)"),
+    el("p", { class: "muted small" }, "Check the amount against your bank before confirming - an email saying money was sent is not proof it arrived."),
+    el("div", { class: "btn-row" },
+      el("button", { class: "btn quiet", type: "button", onclick: () => clearPaymentSource(true) }, "Upload receipts instead")),
+  ].filter(Boolean));
+  box.hidden = false;
+}
+
+function clearPaymentSource(resetForm = false) {
+  document.getElementById("upload-title").textContent = "Upload receipts";
+  document.getElementById("upload-form").hidden = false;
+  const box = document.getElementById("pay-source");
+  box.hidden = true;
+  box.replaceChildren();
+  if (resetForm) {
+    document.getElementById("payment-form").reset();
+    document.getElementById("pay-email").value = "";
+  }
 }
 
 function setupUpload() {
@@ -533,6 +581,8 @@ function setupUpload() {
         email_id: document.getElementById("pay-email").value,
       });
       e.target.reset();
+      document.getElementById("pay-email").value = "";
+      clearPaymentSource();
       toast("Payment card created - confirm it in the Inbox");
       showTab("inbox");
     } catch (err) { toast(err.message, true); }
@@ -540,7 +590,10 @@ function setupUpload() {
 }
 
 // ---------- start ----------
-document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
+document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => {
+  if (b.dataset.tab === "upload") clearPaymentSource(true);
+  showTab(b.dataset.tab);
+}));
 document.querySelectorAll(".show-done").forEach((c) => c.addEventListener("change", () => {
   state.showDone[c.dataset.tab] = c.checked; refresh();
 }));
