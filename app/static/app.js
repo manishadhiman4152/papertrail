@@ -452,7 +452,104 @@ async function loadList(tab) {
   }
 }
 
+// ---------- one project ----------
+const pct = (v) => (v === null || v === undefined ? "-" : `${v}%`);
+
+function bar(label, value, help, tone = "") {
+  const fill = el("div", { class: "bar-fill " + tone });
+  fill.style.width = `${Math.max(0, Math.min(100, Number(value) || 0))}%`;   // CSSOM: allowed by the CSP
+  return el("div", { class: "insight" },
+    el("div", { class: "insight-top" }, el("span", {}, label), el("b", {}, pct(value))),
+    el("div", { class: "bar" }, fill),
+    el("div", { class: "tile-help" }, help));
+}
+
+function table(cols, rows, empty) {
+  if (!rows.length) return el("p", { class: "muted small pad" }, empty);
+  return el("table", { class: "table" },
+    el("thead", {}, el("tr", {}, cols.map(([, label, cls]) => el("th", { class: cls || null }, label)))),
+    el("tbody", {}, rows.map((r) => el("tr", {}, cols.map(([key, , cls, fn]) =>
+      el("td", { class: cls || null }, fn ? fn(r) : (r[key] ?? "")))))));
+}
+
+const fileLink = (link) => link
+  ? el("a", { href: `/api/files/filed?path=${encodeURIComponent(link)}`, target: "_blank", rel: "noopener" }, "open")
+  : el("span", { class: "muted" }, "-");
+
+async function loadProject(id) {
+  const box = document.getElementById("project-view");
+  document.getElementById("dash-all").hidden = true;
+  box.hidden = false;
+  let d;
+  try { d = await api(`/api/projects/${encodeURIComponent(id)}`); }
+  catch (e) { box.replaceChildren(el("p", {}, e.message)); return; }
+  const s = d.summary, i = d.insights, p = d.project;
+  const tile = (label, value, help) => el("div", { class: "tile" }, el("div", { class: "tile-label" }, label),
+    el("div", { class: "tile-value" + (Number(value) < 0 ? " neg" : "") }, money(value)), el("div", { class: "tile-help" }, help));
+  const vendorRows = d.by_vendor.map((v) => {
+    const fill = el("div", { class: "bar-fill" });
+    fill.style.width = `${Math.max(0, Math.min(100, Number(v.share) || 0))}%`;
+    return el("div", { class: "vendor" }, el("div", { class: "insight-top" }, el("span", {}, v.vendor),
+      el("b", { class: "money" }, money(v.total))), el("div", { class: "bar" }, fill));
+  });
+  const section = (title, ...kids) => el("section", { class: "box" }, el("h2", {}, title), ...kids);
+
+  box.replaceChildren(
+    el("a", { href: "#dashboard", class: "back" }, "\u2190 All projects"),
+    el("div", { class: "panel-head" },
+      el("div", {}, el("h1", {}, p.name),
+        el("div", { class: "muted small" }, [p.client, p.address, p.client_email].filter(Boolean).join(" \u00b7 ")))),
+    el("div", { class: "tiles" },
+      tile("Contract", s.contract, "agreed price"), tile("Received", s.received, "payments in"),
+      tile("Pending", s.pending, "still to collect"), tile("Spent", s.spent, `${i.receipt_count} receipts & invoices`),
+      tile("Profit so far", s.profit, "received - spent")),
+    el("div", { class: "insights" },
+      bar("Collected from client", i.collected_pct, `${money(s.received)} of ${money(s.contract)}`),
+      bar("Costs vs contract", i.spent_of_contract_pct, `${money(s.spent)} spent of ${money(s.contract)}`,
+        Number(i.spent_of_contract_pct) > 80 ? "warn" : ""),
+      bar("Costs vs money received", i.spent_of_received_pct,
+        Number(i.spent_of_received_pct) > 100 ? "spending more than has come in" : "share of payments already spent",
+        Number(i.spent_of_received_pct) > 100 ? "danger" : ""),
+      el("div", { class: "insight" },
+        el("div", { class: "insight-top" }, el("span", {}, "Margin so far"), el("b", { class: Number(i.margin_pct) < 0 ? "neg" : "" }, pct(i.margin_pct))),
+        el("div", { class: "tile-help" }, `Accepted quotes ${money(s.accepted_quotes)} \u00b7 contract left after spent + accepted quotes: `,
+          el("b", {}, i.margin_after_quotes === null ? "-" : money(i.margin_after_quotes))),
+        el("div", { class: "tile-help" }, `HST paid on receipts: ${money(i.hst_paid)}`),
+        el("div", { class: "tile-help" }, `Last receipt: ${i.last_expense || "-"} \u00b7 last payment: ${i.last_payment || "-"}`))),
+    el("div", { class: "two-col" },
+      section("Where the money went", vendorRows.length ? el("div", { class: "vendors" }, vendorRows)
+        : el("p", { class: "muted small" }, "No receipts filed yet.")),
+      section(`Bills still to pay (${i.unpaid_count})`,
+        table([["vendor", "Supplier"], ["invoice_no", "Invoice"], ["date", "Date"],
+          ["total", "Amount", "num", (r) => money(r.total)], ["receipt_link", "File", null, (r) => fileLink(r.receipt_link)]],
+          d.unpaid, "Nothing unpaid."))),
+    d.waiting.length ? section(`Waiting for your review (${d.waiting.length})`,
+      el("ul", { class: "waiting" }, d.waiting.map((w) => el("li", {},
+        el("a", { href: `#${w.tab}` }, w.title || w.id), el("span", { class: "muted small" }, ` \u00b7 ${w.kind}${w.flags ? ` \u00b7 ${w.flags} to check` : ""}`))))) : null,
+    section("Receipts & invoices", table([["date", "Date"], ["vendor", "Supplier"], ["invoice_no", "Invoice"],
+      ["subtotal", "Subtotal", "num", (r) => money(r.subtotal)], ["hst", "HST", "num", (r) => money(r.hst)],
+      ["total", "Total", "num", (r) => (r.is_refund ? "-" : "") + money(r.total)],
+      ["payment_status", "Paid?", null, (r) => r.payment_status || "-"],
+      ["category", "Type"], ["receipt_link", "File", null, (r) => fileLink(r.receipt_link)]], d.expenses, "No receipts filed yet.")),
+    el("div", { class: "two-col" },
+      section("Quotes", table([["supplier", "Supplier"], ["description", "For"], ["total", "Total", "num", (r) => money(r.total)],
+        ["valid_until", "Valid until"], ["status", "Status"], ["quote_file", "File", null, (r) => fileLink(r.quote_file)]],
+        d.quotes, "No quotes saved.")),
+      section("Payments received", table([["date", "Date"], ["amount", "Amount", "num", (r) => money(r.amount)],
+        ["method", "Method"], ["note", "Note"]], d.payments,
+        "No payments recorded in the app yet (the registry's starting amount is included in Received)."))),
+    section("Activity on this project", table([["created_at", "When", null, (r) => r.created_at.replace("T", " ").slice(0, 19)],
+      ["action", "Action"], ["details", "Details", null, (r) => {
+        const x = r.details || {};
+        return [x.vendor || x.supplier, x.invoice_no, x.total != null ? money(x.total) : x.amount != null ? money(x.amount) : null,
+          x.approved_by || x.by || x.sent_by ? `by ${x.approved_by || x.by || x.sent_by}` : null].filter(Boolean).join(" \u00b7 ");
+      }]], d.activity, "Nothing yet.")),
+  );
+}
+
 async function loadDashboard() {
+  document.getElementById("dash-all").hidden = false;
+  document.getElementById("project-view").hidden = true;
   const d = await api("/api/dashboard");
   const t = d.totals;
   const tile = (label, value, help) => el("div", { class: "tile" }, el("div", { class: "tile-label" }, label),
@@ -467,7 +564,9 @@ async function loadDashboard() {
   document.getElementById("dash-table").replaceChildren(
     el("thead", {}, el("tr", {}, cols.map(([, label, num]) => el("th", { class: num ? "num" : null }, label)))),
     el("tbody", {}, d.projects.map((p) => el("tr", {}, cols.map(([k, , num]) =>
-      el("td", { class: (num ? "num" : "") + (num && Number(p[k]) < 0 ? " neg" : "") }, num ? money(p[k]) : p[k]))))),
+      el("td", { class: (num ? "num" : "") + (num && Number(p[k]) < 0 ? " neg" : "") },
+        k === "name" ? el("a", { href: `#project/${encodeURIComponent(p.project_id)}`, class: "project-link" }, p[k])
+          : num ? money(p[k]) : p[k]))))),
     el("tfoot", {}, el("tr", {}, el("td", {}, "Total"), el("td", {}, ""),
       cols.slice(2).map(([k]) => el("td", { class: "num" }, money(t[k]))))));
 }
@@ -493,11 +592,19 @@ async function refreshCounts() {
   document.getElementById("demo-badge").hidden = !info.demo;
 }
 
+function route() {
+  const h = decodeURIComponent(location.hash.slice(1));
+  if (h.startsWith("project/")) { state.project = h.slice(8); showTab("dashboard"); return true; }
+  state.project = null;
+  if (["receipts", "inbox", "upload", "dashboard", "activity"].includes(h)) { showTab(h); return true; }
+  return false;
+}
+
 async function refresh() {
   try {
     await refreshCounts();
     if (state.tab === "receipts" || state.tab === "inbox") await loadList(state.tab);
-    if (state.tab === "dashboard") await loadDashboard();
+    if (state.tab === "dashboard") await (state.project ? loadProject(state.project) : loadDashboard());
     if (state.tab === "activity") await loadLog();
     if (state.tab === "upload") fillPaymentProjects();
   } catch (e) { toast(e.message, true); }
@@ -627,8 +734,11 @@ function setupUpload() {
 // ---------- start ----------
 document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => {
   if (b.dataset.tab === "upload") clearPaymentSource(true);
+  state.project = null;
+  if (location.hash) history.replaceState(null, "", location.pathname);
   showTab(b.dataset.tab);
 }));
+window.addEventListener("hashchange", route);
 document.querySelectorAll(".show-done").forEach((c) => c.addEventListener("change", () => {
   state.showDone[c.dataset.tab] = c.checked; refresh();
 }));
@@ -640,4 +750,4 @@ document.getElementById("sync-btn").addEventListener("click", async () => {
   } catch (e) { toast(e.message, true); }
 });
 setupUpload();
-refresh();
+if (!route()) refresh();

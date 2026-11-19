@@ -323,3 +323,70 @@ def project_summaries() -> dict:
             row[k] = fmt(row[k])
     return {"projects": projects, "totals": {k: fmt(v) for k, v in totals.items()},
             "note": "pending = contract - received; profit = received - spent (quotes are never spent)"}
+
+
+# ---------------------------------------------------------------------------------------
+# One project in detail (project page on the Dashboard) - no AI, figures from the sheet
+# ---------------------------------------------------------------------------------------
+
+def _pct(part: Decimal, whole: Decimal) -> float | None:
+    return None if whole == 0 else float((part / whole * 100).quantize(Decimal("0.1")))
+
+
+def project_detail(project_id: str) -> dict:
+    reg = next((p for p in load_registry() if p["id"] == project_id), None)
+    if reg is None:
+        raise KeyError(project_id)
+    summary = next(p for p in project_summaries()["projects"] if p["project_id"] == project_id)
+    fmt = lambda d: str(Decimal(d).quantize(CENT))
+
+    expenses = [r for r in read_rows("Expenses") if r.get("project") == project_id]
+    quotes = [r for r in read_rows("Quotes") if r.get("project") == project_id]
+    payments = [r for r in read_rows("Payments") if r.get("project") == project_id]
+    signed = lambda r: -dec(r["total"]) if r.get("is_refund") else dec(r["total"])
+
+    by_vendor: dict[str, Decimal] = {}
+    for r in expenses:
+        name = str(r.get("vendor") or "Unknown")
+        by_vendor[name] = by_vendor.get(name, Decimal("0")) + signed(r)
+    spent, received, contract = dec(summary["spent"]), dec(summary["received"]), dec(summary["contract"])
+    vendors = [{"vendor": v, "total": fmt(t), "share": _pct(t, spent)}
+               for v, t in sorted(by_vendor.items(), key=lambda kv: -kv[1])]
+
+    hst = sum((dec(r.get("hst")) for r in expenses if not r.get("is_refund")), Decimal("0"))
+    accepted = dec(summary["accepted_quotes"])
+    unpaid = [r for r in expenses if r.get("payment_status") == "unpaid"]
+    clean = lambda rows: [{k: (v if not isinstance(v, (Decimal,)) else fmt(v)) for k, v in r.items()} for r in rows]
+
+    return {
+        "project": {"id": project_id, "name": reg["name"], "client": reg["client"],
+                    "client_email": reg.get("client_email", ""), "address": reg.get("address", "")},
+        "summary": summary,
+        "insights": {
+            "collected_pct": _pct(received, contract),            # how much of the contract is paid
+            "spent_of_contract_pct": _pct(spent, contract),        # costs so far vs the contract
+            "spent_of_received_pct": _pct(spent, received),        # costs so far vs money in
+            "margin_pct": _pct(received - spent, received),        # profit so far as % of money in
+            "hst_paid": fmt(hst),
+            "committed_after_quotes": fmt(spent + accepted),       # spent + accepted quotes
+            "margin_after_quotes": fmt(contract - spent - accepted) if contract else None,
+            "unpaid_count": len(unpaid),
+            "receipt_count": len(expenses),
+            "last_expense": max((str(r.get("date") or "") for r in expenses), default=""),
+            "last_payment": max((str(r.get("date") or "") for r in payments), default=""),
+        },
+        "by_vendor": vendors,
+        "expenses": clean(sorted(expenses, key=lambda r: str(r.get("date") or ""), reverse=True)),
+        "unpaid": clean(unpaid),
+        "quotes": clean(quotes),
+        "payments": clean(sorted(payments, key=lambda r: str(r.get("date") or ""), reverse=True)),
+    }
+
+
+def filed_document(link: str) -> Path | None:
+    """A document filed under Projects/ (receipt_link / quote_file). Nothing outside that folder."""
+    if not link:
+        return None
+    p = (settings.base / link).resolve()
+    root = settings.projects_dir.resolve()
+    return p if p.is_relative_to(root) and p.is_file() else None

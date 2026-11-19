@@ -170,6 +170,33 @@ def dashboard():
     return ledger.project_summaries()
 
 
+@app.get("/api/projects/{project_id}")
+def project_page(project_id: str):
+    try:
+        detail = ledger.project_detail(project_id)
+    except KeyError:
+        raise HTTPException(404, "unknown project")
+    waiting = [i for i in service.list_items()
+               if (i.match and i.match.project_id == project_id)]
+    detail["waiting"] = [{"id": i.id, "kind": i.kind, "title": i.title, "flags": len(i.flags),
+                          "tab": "receipts" if i.kind == "receipt" else "inbox"} for i in waiting]
+    activity = []
+    for row in ledger.read_log(500):
+        d = row["details"]
+        if isinstance(d, dict) and project_id in (d.get("project"), d.get("project_id")):
+            activity.append(row)
+    detail["activity"] = activity[:30]
+    return detail
+
+
+@app.get("/api/files/filed")
+def filed_file(path: str):
+    p = ledger.filed_document(path)
+    if not p:
+        raise HTTPException(404, "no file")
+    return FileResponse(p, filename=p.name)
+
+
 @app.get("/api/log")
 def action_log(limit: int = 100):
     return ledger.read_log(min(max(limit, 1), 500))

@@ -114,3 +114,24 @@ def test_payment_form_creates_a_card_that_must_be_confirmed(client):
 def test_project_list_for_the_forms(client):
     ids = [p["id"] for p in client.get("/api/info").json()["projects"]]
     assert {"tania-basement", "harper-deck", "osei-two-unit"} <= set(ids)
+
+
+def test_project_page_shows_that_project_only(client):
+    client.post("/api/items/receipt-E07-NC-1182-pdf/action", json={"action": "confirm", "project_id": "osei-two-unit"})
+    client.post("/api/items/receipt-E01-receipt-R-56204-pdf/action", json={"action": "confirm", "project_id": "tania-basement"})
+    client.post("/api/items/quote-E09/action", json={"action": "accept", "project_id": "osei-two-unit"})
+    d = client.get("/api/projects/osei-two-unit").json()
+    assert d["project"]["name"] == "Osei Two-Unit"
+    assert [e["invoice_no"] for e in d["expenses"]] == ["NC-1182"]          # not Tania's receipt
+    assert d["by_vendor"] == [{"vendor": "NORTHLINE CONCRETE", "total": "4120.00", "share": 100.0}]
+    assert d["insights"]["collected_pct"] == 45.7                            # 42000 / 92000
+    assert d["insights"]["unpaid_count"] == 1 and d["insights"]["hst_paid"] == "473.98"
+    assert d["insights"]["margin_after_quotes"] == "80196.00"                # 92000 - 4120 - 7684
+    assert any(w["id"] == "email-E15" for w in d["waiting"])
+    assert {a["action"] for a in d["activity"]} >= {"expense filed", "quote accepted"}
+    link = d["expenses"][0]["receipt_link"]
+    assert client.get("/api/files/filed", params={"path": link}).status_code == 200
+    assert client.get("/api/files/filed", params={"path": "../../etc/passwd"}).status_code == 404
+    assert client.get("/api/projects/nope").status_code == 404
+    overhead = client.get("/api/projects/overhead").json()
+    assert overhead["insights"]["collected_pct"] is None                     # no contract: no divide by zero
