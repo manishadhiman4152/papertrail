@@ -13,10 +13,18 @@ def client(queue):
     return TestClient(app)
 
 
-def test_there_is_no_send_endpoint(client):
+def test_no_separate_send_forward_or_delete_endpoint(client):
+    """Sending goes through the same checked action endpoint as every other click."""
     from app.main import app
     paths = " ".join(getattr(r, "path", "") for r in app.routes).lower()
     assert not any(w in paths for w in ("send", "forward", "delete", "pay/"))
+
+
+def test_send_through_the_api_needs_the_second_click(client):
+    r = client.post("/api/items/email-E14/action", json={"action": "send_reply"})
+    assert r.status_code == 400 and "Confirm the send" in r.json()["error"]
+    r = client.post("/api/items/email-E14/action", json={"action": "send_reply", "confirm_send": True})
+    assert r.status_code == 200 and r.json()["outcome"]["where"].startswith("demo mode")
 
 
 def test_page_blocks_inline_scripts(client):

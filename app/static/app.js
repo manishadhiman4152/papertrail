@@ -100,10 +100,13 @@ function outcomeBox(item) {
   if (item.status === "pending" || !item.outcome) return null;
   const o = item.outcome;
   const grey = item.status === "discarded";
-  let text = grey ? `${o.action} by ${o.by} - nothing was filed` : `Done by ${o.by}: ${o.action}`;
+  const LABEL = { send_reply: "reply sent", save_draft: "draft saved", confirm: "confirmed and filed",
+    save: "quote saved", accept: "quote accepted", assign: "project chosen" };
+  let text = grey ? `${o.action} by ${o.by} - nothing was filed` : `Done by ${o.by}: ${LABEL[o.action] || o.action}`;
   if (o.sheet) text += ` · row added to ${o.sheet}`;
   if (o.file) text += ` · filed as ${o.file}`;
   if (o.where) text += ` · ${o.where}`;
+  if (o.sent) text += ` · to ${o.sent.to}`;
   if (o.decision) text += ` · project: ${projectName(o.decision.project_id)}`;
   return el("div", { class: "outcome" + (grey ? " grey" : "") }, text);
 }
@@ -113,7 +116,8 @@ function cardShell(item, kindLabel, title, right, extraClass = "") {
   return el("article", { class: `card ${extraClass}${done ? " done" : ""}`, "data-id": item.id },
     el("div", { class: "card-head" },
       el("div", {}, el("div", { class: "card-kind" + (extraClass ? " red" : "") }, kindLabel), el("h3", {}, title)),
-      done ? el("span", { class: "pill " + (item.status === "committed" ? "ok" : "") }, item.status) : right));
+      done ? el("span", { class: "pill " + (item.status === "committed" ? "ok" : "") },
+        item.outcome && item.outcome.action === "send_reply" ? "sent" : item.status) : right));
 }
 
 async function act(item, payload, button) {
@@ -257,20 +261,59 @@ function emailCard(item) {
   const textarea = d ? el("textarea", { disabled: !pending }) : null;
   if (textarea) textarea.value = d.body || "";
 
-  add(card, 
+  const allFlags = [...new Set([...(item.flags || []), ...((d && d.flags) || [])])];
+  const unverified = allFlags.some((f) => f.includes("not the client's known address"));
+  const aiText = allFlags.some((f) => f.includes("instructions aimed at an AI"));
+  const demo = state.info && state.info.demo;
+  const sendOn = state.info && (state.info.demo || state.info.gmail_send);
+
+  // ---- send: two clicks, reply only to the sender ----
+  const blanksNote = el("span", { class: "send-warn" });
+  const checkBox = el("input", { type: "checkbox" });
+  const confirmBox = el("div", { class: "send-confirm", hidden: true },
+    el("div", {}, el("b", {}, `Send this reply to ${e.sender_email || "the sender"}?`),
+      " It cannot be undone." + (demo ? " (Demo: nothing really leaves.)" : "")),
+    unverified ? el("label", { class: "check" }, checkBox,
+      " I checked this is really the client (the address is not the one on file)") : null,
+    el("div", { class: "btn-row" },
+      el("button", { class: "btn primary", onclick: () => act(item, { action: "send_reply", reply_body: textarea.value,
+        confirm_send: true, sender_checked: checkBox.checked }, "Send") }, "Yes, send it"),
+      el("button", { class: "btn quiet", onclick: () => { confirmBox.hidden = true; sendBtn.disabled = false; } }, "Cancel")));
+
+  const blanks = () => (textarea ? (textarea.value.match(/\{[a-z_]+\}/g) || []) : []);
+  const sendBtn = d ? el("button", { class: "btn primary", onclick: () => {
+    const b = blanks();
+    if (b.length) { toast(`Fill or remove ${[...new Set(b)].join(", ")} before sending`, true); return; }
+    confirmBox.hidden = false; sendBtn.disabled = true;
+  } }, demo ? "Send (demo)" : "Send") : null;
+  const refreshBlanks = () => {
+    const b = [...new Set(blanks())];
+    blanksNote.textContent = b.length ? `Blanks to fill before sending: ${b.join(", ")}` : "";
+  };
+  if (textarea) { textarea.addEventListener("input", refreshBlanks); refreshBlanks(); }
+  if (sendBtn && (aiText || !sendOn)) {
+    sendBtn.disabled = true;
+    sendBtn.title = aiText ? "This email contains instructions aimed at an AI - reply from Gmail yourself"
+      : "Sending is turned off: set PAPERTRAIL_GMAIL_SEND=1 in .env";
+  }
+
+  add(card,
     el("p", { class: "summary" }, p.summary || ""),
     el("dl", { class: "kv" }, el("dt", {}, "From"), el("dd", {}, `${e.sender_name || ""} <${e.sender_email || ""}>`),
       el("dt", {}, "Received"), el("dd", {}, (e.received_at || "-").replace("T", " "))),
     emailDetails(e, "Read the full email"),
     d ? el("div", { class: "draft" },
-      el("h2", { style: null }, "Reply draft"),
-      el("dl", { class: "kv" }, el("dt", {}, "To"), el("dd", {}, d.to), el("dt", {}, "Subject"), el("dd", {}, d.subject),
+      el("h2", {}, "Reply draft"),
+      el("dl", { class: "kv" }, el("dt", {}, "To"), el("dd", {}, `${d.to}  (always the sender - cannot be changed)`),
+        el("dt", {}, "Subject"), el("dd", {}, d.subject),
         el("dt", {}, "Figures"), el("dd", {}, Object.keys(d.filled_by_code || {}).length ?
           "amounts filled in by code from the project records" : "no amounts in this draft")),
-      el("label", { class: "field wide" }, "Edit before saving", textarea),
+      el("label", { class: "field wide" }, "Edit before sending", textarea),
+      blanksNote,
       flagList(d.flags)) : el("p", { class: "muted" }, "No reply draft for this email."),
     pending ? el("div", { class: "btn-row" },
-      d ? el("button", { class: "btn primary", onclick: () => act(item, { action: "save_draft", reply_body: textarea.value }, "Save as draft") },
+      sendBtn,
+      d ? el("button", { class: "btn", onclick: () => act(item, { action: "save_draft", reply_body: textarea.value }, "Save as draft") },
         state.info && state.info.gmail_drafts ? "Save to Gmail Drafts" : "Save as draft") : null,
       d ? el("button", { class: "btn", onclick: async () => {
         try { await navigator.clipboard.writeText(textarea.value); toast("Reply copied"); }
@@ -278,7 +321,8 @@ function emailCard(item) {
       } }, "Copy reply") : null,
       el("button", { class: "btn", onclick: () => openPaymentForm(item) }, "Record a payment..."),
       el("button", { class: "btn quiet danger-quiet", onclick: () => act(item, { action: "dismiss" }, "Dismiss") }, "Dismiss"),
-      el("span", { class: "muted small" }, "No send button: open Gmail to send.")) : null,
+      sendBtn && sendBtn.disabled ? el("span", { class: "muted small" }, sendBtn.title) : null) : null,
+    pending && d ? confirmBox : null,
     outcomeBox(item), agentSteps(p.agent_steps));
   return card;
 }

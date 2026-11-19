@@ -3,8 +3,11 @@ app/guardrails.py - the safety rules for the web app (Person 4). Plain Python, n
 
 1. Pydantic validation on every model output: validate_output() checks AI results against a model
    and turns failures into warnings for the human instead of crashing or saving bad data.
-2. Action allowlist: ALLOWED_ACTIONS lists the ONLY buttons each card type has. There is no send,
-   forward, delete or pay action anywhere, and check_allowlist() fails loudly if one is ever added.
+2. Action allowlist: ALLOWED_ACTIONS lists the ONLY buttons each card type has. The ONE outbound
+   action is "send_reply" on client-message cards (OUTBOUND_ACTIONS). It replies only to the person
+   who wrote, needs a second confirmation click, and is refused while the draft has unfilled amounts,
+   an unchecked sender address or text aimed at an AI. Forward, delete and pay do not exist, and
+   check_allowlist() fails loudly if any other outbound action is ever added.
 3. Untrusted data: email and receipt text is data, never instructions. scan_for_instructions() flags
    text that tries to instruct an AI, clean_text() strips control characters and limits the length,
    and untrusted_block() wraps text in tags before it is ever put into a prompt.
@@ -49,26 +52,31 @@ def validate_output(model: type[BaseModel], data) -> tuple[BaseModel | None, lis
 ALLOWED_ACTIONS: dict[str, set[str]] = {
     "receipt":     {"confirm", "discard"},          # Edit happens in the card, then Confirm
     "quote":       {"save", "accept", "discard"},
-    "email":       {"save_draft", "dismiss"},       # no send: the owner sends from Gmail
+    "email":       {"save_draft", "send_reply", "dismiss"},
     "payment":     {"confirm", "discard"},
     "flag":        {"dismiss"},                     # suspicious: nothing can be filed or paid
     "ask_project": {"assign", "dismiss"},
 }
 
-# Words that must never appear in an action name. Sending, forwarding, deleting and paying are
-# things only a human does, outside this app.
+# The only action that sends anything out of the company. Everything else stays inside.
+OUTBOUND_ACTIONS = {("email", "send_reply")}
+
+# Words that must never appear in any other action name. Forwarding, deleting and paying are things
+# only a human does, outside this app.
 FORBIDDEN_ACTION_WORDS = ("send", "forward", "delete", "remove", "pay", "transfer", "email_out")
 
 
 def check_allowlist(actions: dict[str, set[str]] = ALLOWED_ACTIONS) -> None:
     for kind, names in actions.items():
         for name in names:
+            if (kind, name) in OUTBOUND_ACTIONS:
+                continue
             low = name.lower()
             if any(word in low for word in FORBIDDEN_ACTION_WORDS):
                 raise GuardrailError(f"Action '{name}' on '{kind}' cards is not allowed (no outbound actions)")
 
 
-check_allowlist()   # runs at import: the app refuses to start if someone adds a send button
+check_allowlist()   # runs at import: the app refuses to start if someone adds another outbound action
 
 
 # ---------------------------------------------------------------------------------------
@@ -242,8 +250,51 @@ def check_decision(item: ReviewItem, raw: dict | Decision, project_ids: set[str]
             raise GuardrailError("Only email cards have a reply draft")
         reply = clean_text(reply, 10000)
 
+    if (item.kind, decision.action) in OUTBOUND_ACTIONS:
+        check_send(item, reply, decision)
+
     return decision.model_copy(update={"edits": edits, "reply_body": reply,
                                        "reviewer": clean_text(decision.reviewer, 50) or "owner"})
+
+
+# ---------------------------------------------------------------------------------------
+# 5. Sending a reply - the one action that leaves the company, so the strictest rules
+# ---------------------------------------------------------------------------------------
+
+PLACEHOLDER = re.compile(r"\{[a-z_]+\}")
+UNVERIFIED_SENDER = "not the client's known address"
+AI_INSTRUCTIONS = "Contains instructions aimed at an AI"
+
+
+def reply_recipient(item: ReviewItem) -> str:
+    """Replies go ONLY to the address the email came from. The recipient can never be typed in."""
+    sender = ((item.payload.get("email") or {}).get("sender_email") or "").strip().lower()
+    draft_to = ((item.payload.get("draft") or {}).get("to") or "").strip().lower()
+    if not re.fullmatch(r"[^@\s<>,;]+@[^@\s<>,;]+\.[a-z]{2,}", sender):
+        raise GuardrailError("The sender's address is missing or not valid - reply from Gmail instead")
+    if draft_to and draft_to != sender:
+        raise GuardrailError(f"The draft is addressed to {draft_to}, not to the sender {sender} - not sent")
+    return sender
+
+
+def check_send(item: ReviewItem, reply: str | None, decision: Decision) -> None:
+    if not decision.confirm_send:
+        raise GuardrailError("Confirm the send first (click Send, then 'Yes, send it')")
+    if not item.payload.get("draft"):
+        raise GuardrailError("There is no reply draft to send")
+    body = reply if reply is not None else (item.payload.get("draft") or {}).get("body", "")
+    if not body.strip():
+        raise GuardrailError("The reply is empty")
+    blanks = sorted(set(PLACEHOLDER.findall(body)))
+    if blanks:
+        raise GuardrailError(f"The reply still has blanks the code did not fill: {', '.join(blanks)} - "
+                             "edit them out before sending")
+    if any(AI_INSTRUCTIONS in f for f in item.flags):
+        raise GuardrailError("This email contains instructions aimed at an AI - reply from Gmail yourself")
+    if any(UNVERIFIED_SENDER in f for f in item.flags) and not decision.sender_checked:
+        raise GuardrailError("The sender is not the client's known address - tick "
+                             "'I checked this is really the client' first")
+    reply_recipient(item)
 
 
 def to_json(obj) -> str:

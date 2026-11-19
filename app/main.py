@@ -5,7 +5,9 @@ Run it with:   python -m app.run            (real outputs/ from Person 1 and 2)
                python -m app.run --demo     (fictional demo data, nothing real touched)
 Then open http://127.0.0.1:8000
 
-There is deliberately NO endpoint that sends, forwards, deletes or pays anything.
+The only way anything leaves the company is the Send button on a client-message card, through the
+same /api/items/<id>/action endpoint as every other click (checked by app/guardrails.py).
+There is no endpoint that forwards, deletes or pays anything.
 """
 
 from pathlib import Path
@@ -63,7 +65,7 @@ def info():
             "allowed_actions": {k: sorted(v) for k, v in ALLOWED_ACTIONS.items()},
             "projects": [{"id": p["id"], "name": p["name"], "client": p["client"]}
                          for p in ledger.load_registry()],
-            "gmail_drafts": settings.gmail_drafts}
+            "gmail_drafts": settings.gmail_drafts, "gmail_send": settings.gmail_send}
 
 
 @app.post("/api/sync")
@@ -91,6 +93,8 @@ class ActionBody(BaseModel):
     project_id: str | None = None
     edits: dict = {}
     reply_body: str | None = None
+    confirm_send: bool = False
+    sender_checked: bool = False
 
 
 @app.post("/api/items/{item_id}/action")

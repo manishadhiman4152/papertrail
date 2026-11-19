@@ -3,21 +3,27 @@ import pytest
 
 import tools as person1_tools
 from app import actions
-from app.guardrails import (ALLOWED_ACTIONS, GuardrailError, check_allowlist, check_decision,
-                            clean_text, scan_for_instructions, untrusted_block, validate_output)
+from app.guardrails import (ALLOWED_ACTIONS, OUTBOUND_ACTIONS, GuardrailError, check_allowlist,
+                            check_decision, clean_text, scan_for_instructions, untrusted_block,
+                            validate_output)
 from app.models import ReviewItem
 from receipt_schema import Receipt
 
 OUTBOUND = ("send", "forward", "delete", "pay", "transfer")
 
 
-def test_no_outbound_action_anywhere():
+def test_only_outbound_action_is_replying_to_a_client_message():
+    assert OUTBOUND_ACTIONS == {("email", "send_reply")}
     for kind, names in ALLOWED_ACTIONS.items():
         for name in names:
-            assert not any(w in name for w in OUTBOUND), f"{kind}.{name}"
+            if (kind, name) not in OUTBOUND_ACTIONS:
+                assert not any(w in name for w in OUTBOUND), f"{kind}.{name}"
     for kind, name in actions.EXECUTORS:
-        assert not any(w in name for w in OUTBOUND)
         assert name in ALLOWED_ACTIONS[kind], "every executor must be on the allowlist"
+        if (kind, name) not in OUTBOUND_ACTIONS:
+            assert not any(w in name for w in OUTBOUND)
+    for kind in ("flag", "receipt", "quote", "payment", "ask_project"):
+        assert not any("send" in a for a in ALLOWED_ACTIONS[kind])
 
 
 def test_person1_agent_has_no_outbound_tool():
@@ -28,9 +34,12 @@ def test_person1_agent_has_no_outbound_tool():
     assert not any(w in n for n in names for w in ("email_out", "reply", "forward", "delete", "pay"))
 
 
-def test_adding_a_send_button_is_refused():
-    with pytest.raises(GuardrailError):
-        check_allowlist({"email": {"save_draft", "send_reply"}})
+def test_adding_another_outbound_button_is_refused():
+    check_allowlist({"email": {"save_draft", "send_reply"}})          # the one allowed send
+    for bad in ({"email": {"forward_email"}}, {"flag": {"send_reply"}}, {"quote": {"send_quote"}},
+                {"receipt": {"pay_invoice"}}, {"email": {"delete"}}):
+        with pytest.raises(GuardrailError):
+            check_allowlist(bad)
 
 
 @pytest.mark.parametrize("text", [

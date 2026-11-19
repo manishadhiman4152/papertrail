@@ -2,7 +2,8 @@
 app/actions.py - what each button does (Person 4).
 
 EXECUTORS is the complete list of things a human click can cause. It is the tool allowlist for
-anything that writes: there is no send, forward, delete or pay entry, and tests check that.
+anything that writes. The only outbound entry is send_reply (a reply to the person who wrote);
+there is no forward, delete or pay entry, and tests check that.
 Each function runs ONLY from the "commit" step of the LangGraph flow, after a human click.
 """
 
@@ -15,7 +16,7 @@ from receipt_validation import validate_amounts
 
 from . import ledger
 from .config import ROOT, settings
-from .guardrails import GuardrailError, validate_output
+from .guardrails import GuardrailError, check_send, reply_recipient, validate_output
 from .models import Decision, ReviewItem
 
 
@@ -84,7 +85,7 @@ def save_draft(item: ReviewItem, d: Decision) -> dict:
     _append_jsonl(settings.state_dir / "approved_drafts.jsonl", record)
     where = "saved in the app (copy it into Gmail to send)"
     if settings.gmail_drafts:
-        from .gmail_drafts import create_draft
+        from .gmail_client import create_draft
         try:
             create_draft(record["to"], record["subject"], record["body"])
             where = "saved in Gmail > Drafts (not sent)"
@@ -93,6 +94,45 @@ def save_draft(item: ReviewItem, d: Decision) -> dict:
     ledger.log("reply draft saved", {"review_id": item.id, "to": record["to"], "where": where,
                                      "approved_by": d.reviewer})
     return {"draft": record, "where": where}
+
+
+def send_reply(item: ReviewItem, d: Decision) -> dict:
+    """Send the reply. Only after Send + 'Yes, send it'. Only to the person who wrote."""
+    check_send(item, d.reply_body, d)                      # checked again, right before sending
+    sent_log = settings.state_dir / "sent_replies.jsonl"
+    if sent_log.exists() and f'"review_id": "{item.id}"' in sent_log.read_text(encoding="utf-8"):
+        raise GuardrailError("This reply was already sent")  # never twice
+
+    draft = item.payload.get("draft") or {}
+    email = item.payload.get("email") or {}
+    to = reply_recipient(item)
+    subject = draft.get("subject") or f"Re: {email.get('subject', '')}"
+    body = d.reply_body if d.reply_body is not None else draft.get("body", "")
+
+    if settings.demo:
+        result = {"where": "demo mode: NOT really sent (no Gmail connected)", "simulated": True}
+    elif not settings.gmail_send:
+        raise GuardrailError("Sending from the app is turned off. Set PAPERTRAIL_GMAIL_SEND=1 in .env "
+                             "(needs Person 1's Gmail setup), or use Save as draft")
+    else:
+        from .gmail_client import send_reply as gmail_send
+        try:
+            info = gmail_send(to, subject, body, item.payload.get("email_id", ""))
+        except Exception as e:                             # nothing was sent: the card stays pending
+            raise GuardrailError(f"Gmail did not send the reply ({type(e).__name__}: {str(e)[:120]}) "
+                                 "- nothing was sent")
+        result = {"where": "sent from Gmail" + (" in the same conversation" if info["threaded"] else ""),
+                  **info}
+
+    record = {"review_id": item.id, "email_id": item.payload.get("email_id"), "to": to,
+              "subject": subject, "body": body, "sent_by": d.reviewer,
+              "sender_checked": d.sender_checked, **result,
+              "sent_at": datetime.now().isoformat(timespec="seconds")}
+    _append_jsonl(sent_log, record)
+    ledger.log("reply sent" if not result.get("simulated") else "reply sent (demo)",
+               {"review_id": item.id, "to": to, "subject": subject, "where": result["where"],
+                "sent_by": d.reviewer})
+    return {"sent": record, "where": result["where"]}
 
 
 # ---- ask-project cards ----------------------------------------------------------------
@@ -127,6 +167,7 @@ EXECUTORS = {
     ("quote", "accept"): accept_quote,
     ("quote", "discard"): discard,
     ("email", "save_draft"): save_draft,
+    ("email", "send_reply"): send_reply,
     ("email", "dismiss"): discard,
     ("flag", "dismiss"): discard,
     ("ask_project", "assign"): assign_project,
@@ -136,7 +177,8 @@ EXECUTORS = {
 }
 
 COMMITTING = {("receipt", "confirm"), ("quote", "save"), ("quote", "accept"),
-              ("email", "save_draft"), ("ask_project", "assign"), ("payment", "confirm")}
+              ("email", "save_draft"), ("email", "send_reply"), ("ask_project", "assign"),
+              ("payment", "confirm")}
 
 
 def run(item: ReviewItem, d: Decision) -> tuple[str, dict]:

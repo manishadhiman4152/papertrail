@@ -2,7 +2,8 @@
 
 The web app is where a human reviews everything the agents prepared. It reads Person 1's and
 Person 2's output files, turns each item into a card, and **pauses each card in LangGraph until
-someone clicks**. Only then does it call Person 3's ledger code. Nothing is filed or sent by the AI.
+someone clicks**. Only then does it call Person 3's ledger code or send a reply. Nothing is filed
+or sent by the AI.
 
 Branch: `person4/app` (built on `main` + `berin/document-pipeline` + `mandana`).
 
@@ -37,7 +38,7 @@ Click **Load new items** in the app whenever the agents have produced new output
 ```powershell
 python -m pytest
 ```
-38 tests, about 10 seconds, no API key needed.
+50 tests, about 10 seconds, no API key needed.
 
 If PowerShell refuses to activate the venv: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
 
@@ -48,13 +49,33 @@ If PowerShell refuses to activate the venv: `Set-ExecutionPolicy -Scope CurrentU
 | Tab | What you do there |
 |---|---|
 | **Receipts** | One card per receipt/invoice: page image, extracted fields, warnings, suggested project. **Confirm and file**, **Edit**, **Discard**. |
-| **Inbox** | Suspicious emails (red, only Dismiss), "which project?" questions, payments to confirm, quote cards (**Save as quote**, **Mark accepted**, **Discard**), client messages with an editable reply draft (**Save as draft**, **Copy reply**, **Dismiss**). |
+| **Inbox** | Suspicious emails (red, only Dismiss), "which project?" questions, payments to confirm, quote cards (**Save as quote**, **Mark accepted**, **Discard**), client messages with an editable reply draft (**Send**, **Save as draft**, **Copy reply**, **Dismiss**). |
 | **Upload** | Batch upload of receipt photos/PDFs (Person 1's PDF-to-image + Person 2's extraction run live). Form to record a payment received. |
 | **Dashboard** | Per project: contract, received, pending, spent, profit, bills still to pay, accepted quotes. |
 | **Activity log** | Every decision, from Person 3's action log. |
 
-**There is no Send button.** MJ's handoff asked for none: a reply is saved as a draft (in the
-app, or in Gmail > Drafts with `PAPERTRAIL_GMAIL_DRAFTS=1` in `.env`) and the owner sends it from Gmail.
+### Sending replies from the app
+
+Client-message cards have a **Send** button, so the owner does not have to open Gmail. It is the
+only action in the app that leaves the company, so it has the strictest rules:
+
+- **Two clicks**: Send, then "Yes, send it" (shows the address). Nothing goes out on one click.
+- **Only to the person who wrote**: the recipient is the email's sender and cannot be typed or changed.
+  A draft addressed to anyone else is refused.
+- **No blanks**: refused while the draft still has `{placeholders}` that the code did not fill.
+- **Unknown address** (e.g. E16, a client writing from a new address): the owner must tick
+  "I checked this is really the client".
+- **Text aimed at an AI** in the email: Send is disabled; reply from Gmail yourself.
+- **Never twice**, logged with who sent it, and the reply goes into the same Gmail conversation.
+- Suspicious (red) cards, receipts, quotes and payments have no send of any kind.
+
+Turn real sending on in `.env` (needs Person 1's Gmail setup, same sign-in as reply drafts):
+```
+PAPERTRAIL_GMAIL_SEND=1
+PAPERTRAIL_GMAIL_DRAFTS=1      # optional: "Save as draft" also puts it in Gmail > Drafts
+```
+In demo mode the button says **Send (demo)** and nothing really leaves. With sending off in real
+mode, the button is disabled and **Save as draft** / **Copy reply** still work.
 
 ---
 
@@ -82,7 +103,8 @@ Upload page ──────────────┘                       
 | `app/adapters.py` | Person 1/2 output files -> cards. All email/document text cleaned as untrusted |
 | `app/graph.py` | LangGraph flow with `interrupt()`; SQLite checkpoints, so waiting cards survive a restart |
 | `app/guardrails.py` | Pydantic checks on AI output, action allowlist, untrusted-text scanner, decision checks |
-| `app/actions.py` | The complete list of things a click can do. No send/forward/delete/pay |
+| `app/actions.py` | The complete list of things a click can do. One outbound action (reply to sender); no forward/delete/pay |
+| `app/gmail_client.py` | Gmail draft + send (off by default), threads replies under the original email |
 | `app/ledger.py` | Commit step + dashboard figures (Option A: fills Person 3's gaps, see below) |
 | `app/service.py` | Review queue, upload channel, payments |
 | `app/main.py`, `app/static/` | FastAPI backend and the HTML/JS pages |
@@ -93,8 +115,9 @@ Upload page ──────────────┘                       
 
 1. **Pydantic on every model output**: extraction results that don't fit the form become a warning
    on the card ("enter the fields by hand"), never a ledger row.
-2. **Allowlist, no outbound actions**: each card type has a fixed set of buttons; the app refuses to
-   start if anyone adds an action containing send/forward/delete/pay. The API has no such endpoint.
+2. **Allowlist, one outbound action**: each card type has a fixed set of buttons. The only thing
+   that leaves the company is a reply to the person who wrote (see "Sending replies"). The app refuses
+   to start if anyone adds another send/forward/delete/pay action.
 3. **Untrusted data**: email and receipt text is cleaned, scanned for instructions aimed at an AI
    (flagged on the card), shown with `textContent` only, and the page blocks inline scripts (CSP).
 4. **Human decisions are checked too**: no project = no filing ("never guess"), unknown projects,
@@ -118,6 +141,8 @@ Upload page ──────────────┘                       
 
 ## Still open for the team
 
+- **Send button**: MJ's handoff (`docs/HANDOFF_PERSON1.md`) asked for no Send button; we added one
+  with the safeguards above. Please update the handoff so the docs match.
 - **Shared `schemas.py`**: three models exist (Person 1 `TriageResult`, Person 2 `Receipt`, work plan
   `ExtractedReceipt`). `app/models.py` holds the work-plan ones + `ReviewItem`; please agree where they live.
 - **Person 2**: the rapidfuzz first pass, OpenAI for unclear matches and the SQLite memory are not built yet.

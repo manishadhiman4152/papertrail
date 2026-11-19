@@ -14,7 +14,10 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from dotenv import load_dotenv
+
 ROOT = Path(__file__).resolve().parent.parent          # the project folder (where run_inbox.py lives)
+load_dotenv(ROOT / ".env")                             # PAPERTRAIL_* settings (and Person 1's keys)
 
 
 @dataclass
@@ -27,6 +30,7 @@ class Settings:
     demo: bool = False
     reviewer: str = os.getenv("PAPERTRAIL_REVIEWER", "owner")
     gmail_drafts: bool = os.getenv("PAPERTRAIL_GMAIL_DRAFTS", "0") == "1"
+    gmail_send: bool = os.getenv("PAPERTRAIL_GMAIL_SEND", "0") == "1"   # real sending from the app
 
     # --- files the app writes (derived from base) ---
     @property
