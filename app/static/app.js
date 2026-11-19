@@ -454,7 +454,6 @@ async function loadList(tab) {
 
 async function loadDashboard() {
   const d = await api("/api/dashboard");
-  document.getElementById("dash-note").textContent = d.note;
   const t = d.totals;
   const tile = (label, value, help) => el("div", { class: "tile" }, el("div", { class: "tile-label" }, label),
     el("div", { class: "tile-value" + (Number(value) < 0 ? " neg" : "") }, money(value)), el("div", { class: "tile-help" }, help));
