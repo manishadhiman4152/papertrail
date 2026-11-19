@@ -123,3 +123,42 @@ def test_workbook_open_in_excel_gives_a_clear_message(queue, monkeypatch):
     monkeypatch.undo()
     assert queue.get_item(E03).status == "pending"       # nothing half-done
     assert queue.decide(E03, {"action": "confirm", "project_id": "overhead"}).status == "committed"
+
+
+def test_filing_the_invoice_closes_the_accepted_quote(queue):
+    queue.decide("quote-E10", {"action": "accept", "project_id": "harper-deck"})       # Cedar & Rail $3,322.20
+    assert [q["review_id"] for q in ledger.open_quotes("harper-deck")] == ["quote-E10"]
+    before = next(p for p in ledger.project_summaries()["projects"] if p["project_id"] == "harper-deck")
+    assert before["accepted_quotes"] == "3322.20"
+
+    item = queue.decide("receipt-E08-statement-oct-pdf",                                # CR-5521, same order
+                        {"action": "confirm", "project_id": "harper-deck", "closes_quote": "quote-E10"})
+    assert item.outcome["closed_quote"] == "quote-E10"
+    after = next(p for p in ledger.project_summaries()["projects"] if p["project_id"] == "harper-deck")
+    assert after["accepted_quotes"] == "0.00" and after["spent"] == "3322.20"       # counted once, not twice
+    q = next(r for r in ledger.read_rows("Quotes") if r["review_id"] == "quote-E10")
+    assert (q["status"], q["closed_by_invoice"]) == ("invoiced", "CR-5521")
+    assert ledger.read_rows("Expenses")[0]["quote_ref"] == "quote-E10"
+    assert "quote closed by invoice" in [r["action"] for r in ledger.read_log(3)]
+
+
+def test_a_quote_cannot_be_closed_twice_or_from_another_project(queue):
+    queue.decide("quote-E10", {"action": "accept", "project_id": "harper-deck"})
+    queue.decide("quote-E12", {"action": "save", "project_id": "osei-two-unit"})        # saved, not accepted
+    with pytest.raises(GuardrailError, match="another project"):
+        queue.decide("receipt-E01-receipt-R-56204-pdf",
+                     {"action": "confirm", "project_id": "tania-basement", "closes_quote": "quote-E10"})
+    with pytest.raises(GuardrailError, match="not an open accepted quote"):
+        queue.decide("receipt-E04-Ferguson-payment-F-88213-pdf",
+                     {"action": "confirm", "project_id": "osei-two-unit", "closes_quote": "quote-E12"})
+    assert ledger.read_rows("Expenses") == []                                           # nothing half-done
+    queue.decide("receipt-E08-statement-oct-pdf", {"action": "confirm", "project_id": "harper-deck",
+                                                   "closes_quote": "quote-E10"})
+    with pytest.raises(GuardrailError, match="not an open accepted quote"):
+        queue.decide("receipt-E05-KL-20931-pdf", {"action": "confirm", "project_id": "harper-deck",
+                                                  "closes_quote": "quote-E10"})
+
+
+def test_only_receipts_can_close_quotes(queue):
+    with pytest.raises(GuardrailError, match="Only a receipt"):
+        queue.decide("quote-E09", {"action": "accept", "project_id": "osei-two-unit", "closes_quote": "x"})

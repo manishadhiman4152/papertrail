@@ -33,9 +33,10 @@ from .config import ROOT, settings
 SHEETS = {
     "Expenses": ["project", "vendor", "date", "total", "invoice_no", "subtotal", "hst", "currency",
                  "payment_status", "is_refund", "category", "receipt_link", "review_id",
-                 "approved_by", "logged_at"],
+                 "approved_by", "logged_at", "quote_ref"],
     "Quotes":   ["supplier", "amount", "valid_until", "project", "description", "tax", "total",
-                 "status", "quote_file", "email_id", "review_id", "approved_by", "logged_at"],
+                 "status", "quote_file", "email_id", "review_id", "approved_by", "logged_at",
+                 "closed_by_invoice", "closed_at"],
     "Payments": ["project", "amount", "date", "method", "note", "review_id", "approved_by",
                  "logged_at"],
 }
@@ -214,8 +215,48 @@ def file_document(source: Path | None, project_id: str, folder: str, parts: list
 # Commit functions - each one is called ONLY after a human click (see app/graph.py)
 # ---------------------------------------------------------------------------------------
 
+def open_quotes(project_id: str | None = None) -> list[dict]:
+    """Accepted quotes not yet closed by an invoice (these count as 'accepted quotes' on the dashboard)."""
+    return [{"review_id": r["review_id"], "project": r.get("project"), "supplier": r.get("supplier"),
+             "description": r.get("description") or "", "total": str(dec(r.get("total")).quantize(CENT)),
+             "valid_until": r.get("valid_until") or ""}
+            for r in read_rows("Quotes")
+            if r.get("status") == "accepted" and r.get("review_id")
+            and (project_id is None or r.get("project") == project_id)]
+
+
+def check_quote_can_close(quote_ref: str, project_id: str) -> dict:
+    q = next((x for x in open_quotes() if x["review_id"] == quote_ref), None)
+    if q is None:
+        raise LedgerError("That quote is not an open accepted quote (already closed or not accepted)")
+    if q["project"] != project_id:
+        raise LedgerError(f"That quote belongs to another project ({q['project']})")
+    return q
+
+
+def close_quote(quote_ref: str, invoice_no: str, expense_review_id: str, by: str) -> None:
+    """Accepted quote -> 'invoiced' once its invoice is filed. Only the status cells change;
+    money rows are never edited."""
+    path = ensure_workbook()
+    wb = load_workbook(path)
+    ws = wb["Quotes"]
+    cols = {h: i + 1 for i, h in enumerate(SHEETS["Quotes"])}
+    for row in range(2, ws.max_row + 1):
+        if ws.cell(row=row, column=cols["review_id"]).value == quote_ref:
+            ws.cell(row=row, column=cols["status"], value="invoiced")
+            ws.cell(row=row, column=cols["closed_by_invoice"], value=invoice_no or expense_review_id)
+            ws.cell(row=row, column=cols["closed_at"], value=_now())
+            break
+    try:
+        wb.save(path)
+    except PermissionError:
+        raise LedgerError(f"{path.name} is open in another program (Excel?). Close it and click again.")
+    log("quote closed by invoice", {"quote": quote_ref, "invoice_no": invoice_no,
+                                    "expense": expense_review_id, "by": by})
+
+
 def commit_expense(review_id: str, project_id: str, receipt: dict, source: Path | None,
-                   approved_by: str, category: str = "materials") -> dict:
+                   approved_by: str, category: str = "materials", quote_ref: str | None = None) -> dict:
     vendor = receipt.get("supplier") or "Unknown supplier"
     invoice_no = receipt.get("invoice_number") or ""
     if receipt.get("total") in (None, ""):
@@ -223,6 +264,7 @@ def commit_expense(review_id: str, project_id: str, receipt: dict, source: Path 
     dup = find_duplicate_expense(review_id, vendor, invoice_no)
     if dup:
         raise LedgerError(f"Not filed: {dup}")
+    quote = check_quote_can_close(quote_ref, project_id) if quote_ref else None   # before writing anything
     check_writable()
 
     link = file_document(source, project_id, "Receipts",
@@ -237,9 +279,11 @@ def commit_expense(review_id: str, project_id: str, receipt: dict, source: Path 
         "payment_status": receipt.get("payment_status") or "",
         "is_refund": bool(receipt.get("is_refund")),
         "category": category, "receipt_link": link, "review_id": review_id,
-        "approved_by": approved_by, "logged_at": _now(),
+        "approved_by": approved_by, "logged_at": _now(), "quote_ref": quote_ref or "",
     }
     _append("Expenses", row)
+    if quote:
+        close_quote(quote_ref, invoice_no, review_id, approved_by)
     log("expense filed", {"review_id": review_id, "project": project_id, "vendor": vendor,
                           "invoice_no": invoice_no, "total": row["total"], "file": link,
                           "approved_by": approved_by})

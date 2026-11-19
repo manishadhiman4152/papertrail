@@ -244,6 +244,9 @@ def check_decision(item: ReviewItem, raw: dict | Decision, project_ids: set[str]
     elif edits:
         raise GuardrailError(f"{item.kind} cards have no editable fields")
 
+    if decision.closes_quote and (item.kind, decision.action) != ("receipt", "confirm"):
+        raise GuardrailError("Only a receipt or invoice being filed can close a quote")
+
     reply = decision.reply_body
     if reply is not None:
         if item.kind != "email":

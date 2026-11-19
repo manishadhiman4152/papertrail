@@ -69,6 +69,7 @@ class Decision(BaseModel):
     project_id: str | None = None
     edits: dict = Field(default_factory=dict)  # changed receipt / quote fields
     reply_body: str | None = None              # edited reply draft (email cards)
+    closes_quote: str | None = None            # receipt cards: the accepted quote this invoice is for
     confirm_send: bool = False                 # second click: "Yes, send it"
     sender_checked: bool = False               # human ticked "I checked this is really the client"
     reviewer: str = "owner"

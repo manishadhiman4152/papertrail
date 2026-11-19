@@ -65,7 +65,8 @@ def info():
             "allowed_actions": {k: sorted(v) for k, v in ALLOWED_ACTIONS.items()},
             "projects": [{"id": p["id"], "name": p["name"], "client": p["client"]}
                          for p in ledger.load_registry()],
-            "gmail_drafts": settings.gmail_drafts, "gmail_send": settings.gmail_send}
+            "gmail_drafts": settings.gmail_drafts, "gmail_send": settings.gmail_send,
+            "open_quotes": ledger.open_quotes()}
 
 
 @app.post("/api/sync")
@@ -93,6 +94,7 @@ class ActionBody(BaseModel):
     project_id: str | None = None
     edits: dict = {}
     reply_body: str | None = None
+    closes_quote: str | None = None
     confirm_send: bool = False
     sender_checked: bool = False
 

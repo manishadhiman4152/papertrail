@@ -38,7 +38,7 @@ Click **Load new items** in the app whenever the agents have produced new output
 ```powershell
 python -m pytest
 ```
-64 tests, about 20 seconds, no API key needed.
+67 tests, about 20 seconds, no API key needed.
 
 If PowerShell refuses to activate the venv: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
 
@@ -48,7 +48,7 @@ If PowerShell refuses to activate the venv: `Set-ExecutionPolicy -Scope CurrentU
 
 | Tab | What you do there |
 |---|---|
-| **Receipts** | One card per receipt/invoice: page image, extracted fields, warnings, suggested project. **Confirm and file**, **Edit**, **Discard**. |
+| **Receipts** | One card per receipt/invoice: page image, extracted fields, warnings, suggested project, and **"This invoice is for"** an accepted quote (pre-selected when the supplier matches; filing the invoice closes that quote so it is not counted twice). **Confirm and file**, **Edit**, **Discard**. |
 | **Inbox** | Suspicious emails (red, only Dismiss), "which project?" questions, payments to confirm, quote cards (**Save as quote**, **Mark accepted**, **Discard**), client messages with an editable reply draft (**Send**, **Save as draft**, **Copy reply**, **Dismiss**). |
 | **Upload** | Batch upload of receipt photos/PDFs (Person 1's PDF-to-image + Person 2's extraction run live). Form to record a payment received. From a client email (**Record a payment...**), the email is shown on the left with its amounts as click-to-fill buttons. |
 | **Dashboard** | Per project: contract, received, pending, spent, profit, bills still to pay, accepted quotes and **timeline status** (on track / at risk / behind). Click a project name for its own page: collected %, costs vs contract and vs money in, the **project timeline** (milestones, today, promised date, forecast finish; edit it and tick milestones off), a **pie of the contract** (spent / accepted quotes / left), a **pie of spending by supplier**, bills to pay, receipts with their filed files, quotes, payments, cards still waiting, and its activity. |

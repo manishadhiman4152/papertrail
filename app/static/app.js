@@ -108,6 +108,7 @@ function outcomeBox(item) {
   if (o.where) text += ` · ${o.where}`;
   if (o.sent) text += ` · to ${o.sent.to}`;
   if (o.decision) text += ` · project: ${projectName(o.decision.project_id)}`;
+  if (o.closed_quote) text += " · the accepted quote is now closed";
   return el("div", { class: "outcome" + (grey ? " grey" : "") }, text);
 }
 
@@ -176,6 +177,23 @@ function receiptCard(item) {
   const select = projectSelect(item.match && item.match.project_id, !pending);
   const original = { ...r };
 
+  // Is this the invoice for an accepted quote? Filing it closes that quote.
+  const norm = (x) => String(x || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const quoteSel = el("select", { disabled: !pending });
+  const quoteHelp = el("span", { class: "suggest" });
+  const fillQuotes = () => {
+    const open = ((state.info && state.info.open_quotes) || []).filter((q) => q.project === select.value);
+    quoteSel.replaceChildren(el("option", { value: "" }, "- not for a quote -"),
+      ...open.map((q) => el("option", { value: q.review_id }, `${q.supplier} \u00b7 ${q.description} \u00b7 ${money(q.total)}`)));
+    const same = open.filter((q) => norm(q.supplier).slice(0, 6) === norm(r.supplier).slice(0, 6));
+    const best = same.find((q) => Number(q.total) === Number(r.total)) || same[0];
+    quoteSel.value = best ? best.review_id : "";
+    quoteHelp.textContent = best ? "Suggested: accepted quote from the same supplier - filing this invoice will close it"
+      : open.length ? "Pick the quote if this invoice is for one" : "No accepted quotes on this project";
+  };
+  select.addEventListener("change", fillQuotes);
+  fillQuotes();
+
   const editBtn = el("button", { class: "btn", type: "button", onclick: () => {
     const editing = editBtn.dataset.editing === "1";
     Object.values(inputs).forEach((i) => (i.disabled = editing));
@@ -190,7 +208,7 @@ function receiptCard(item) {
       const before = original[key] ?? (input.type === "checkbox" ? false : "");
       if (String(v) !== String(before)) edits[key] = v;
     }
-    act(item, { action: "confirm", project_id: select.value || null, edits }, "Confirm and file");
+    act(item, { action: "confirm", project_id: select.value || null, edits, closes_quote: quoteSel.value || null }, "Confirm and file");
   } }, "Confirm and file");
 
   const discardBtn = el("button", { class: "btn quiet danger-quiet", type: "button",
@@ -216,6 +234,8 @@ function receiptCard(item) {
         fields, items, flagList(item.flags),
         el("div", { class: "project-row" },
           el("label", { class: "field" }, "File under project", select), suggestion(item.match)),
+        pending ? el("div", { class: "project-row quote-row" },
+          el("label", { class: "field" }, "This invoice is for", quoteSel), quoteHelp) : null,
         pending ? el("div", { class: "btn-row" }, confirmBtn, editBtn, discardBtn) : null,
         outcomeBox(item),
         emailDetails(p.email))));

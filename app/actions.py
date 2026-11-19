@@ -46,14 +46,15 @@ def confirm_receipt(item: ReviewItem, d: Decision) -> dict:
     suggested = item.match.project_id if item.match else None
     category = "overhead" if d.project_id == "overhead" else "materials"
     result = ledger.commit_expense(item.id, d.project_id, receipt.model_dump(mode="json"),
-                                   _source(item), d.reviewer, category=category)
+                                   _source(item), d.reviewer, category=category, quote_ref=d.closes_quote)
     if suggested != d.project_id:
         # A correction: keep it so Person 2's matching memory can learn from it later.
         _append_jsonl(settings.state_dir / "project_corrections.jsonl", {
             "review_id": item.id, "vendor": receipt.supplier, "suggested": suggested,
             "chosen": d.project_id, "decided_by": d.reviewer,
             "decided_at": datetime.now().isoformat(timespec="seconds")})
-    return {**result, "warnings_at_approval": warnings, "edited_fields": sorted(d.edits)}
+    return {**result, "warnings_at_approval": warnings, "edited_fields": sorted(d.edits),
+            "closed_quote": d.closes_quote}
 
 
 # ---- quotes ---------------------------------------------------------------------------
