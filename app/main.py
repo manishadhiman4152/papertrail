@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import ledger, service
+from . import ledger, schedule, service
 from .config import settings
 from .guardrails import ALLOWED_ACTIONS, GuardrailError
 
@@ -167,7 +167,9 @@ def payment(body: PaymentBody):
 
 @app.get("/api/dashboard")
 def dashboard():
-    return ledger.project_summaries()
+    d = ledger.project_summaries()
+    d["schedule"] = schedule.overview()
+    return d
 
 
 @app.get("/api/projects/{project_id}")
@@ -186,7 +188,24 @@ def project_page(project_id: str):
         if isinstance(d, dict) and project_id in (d.get("project"), d.get("project_id")):
             activity.append(row)
     detail["activity"] = activity[:30]
+    detail["schedule"] = schedule.analyse(schedule.get(project_id))
     return detail
+
+
+class ScheduleBody(BaseModel):
+    start: str
+    promised_end: str
+    milestones: list[dict] = []
+
+
+@app.put("/api/projects/{project_id}/schedule")
+def save_schedule(project_id: str, body: ScheduleBody):
+    """Dates and milestones typed in by the owner. No AI involved."""
+    try:
+        sched = schedule.save(project_id, body.model_dump(), settings.reviewer)
+    except KeyError:
+        raise HTTPException(404, "unknown project")
+    return schedule.analyse(sched)
 
 
 @app.get("/api/files/filed")

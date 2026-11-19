@@ -38,7 +38,7 @@ Click **Load new items** in the app whenever the agents have produced new output
 ```powershell
 python -m pytest
 ```
-56 tests, about 15 seconds, no API key needed.
+65 tests, about 20 seconds, no API key needed.
 
 If PowerShell refuses to activate the venv: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
 
@@ -51,7 +51,7 @@ If PowerShell refuses to activate the venv: `Set-ExecutionPolicy -Scope CurrentU
 | **Receipts** | One card per receipt/invoice: page image, extracted fields, warnings, suggested project. **Confirm and file**, **Edit**, **Discard**. |
 | **Inbox** | Suspicious emails (red, only Dismiss), "which project?" questions, payments to confirm, quote cards (**Save as quote**, **Mark accepted**, **Discard**), client messages with an editable reply draft (**Send**, **Save as draft**, **Copy reply**, **Dismiss**). |
 | **Upload** | Batch upload of receipt photos/PDFs (Person 1's PDF-to-image + Person 2's extraction run live). Form to record a payment received. From a client email (**Record a payment...**), the email is shown on the left with its amounts as click-to-fill buttons. |
-| **Dashboard** | Per project: contract, received, pending, spent, profit, bills still to pay, accepted quotes. Click a project name for its own page: collected %, costs vs contract and vs money in, margin, contract left after accepted quotes, HST paid, spending by supplier, bills to pay, receipts (with the filed files), quotes, payments, cards still waiting, and its activity. |
+| **Dashboard** | Per project: contract, received, pending, spent, profit, bills still to pay, accepted quotes and **timeline status** (on track / at risk / behind). Click a project name for its own page: collected %, costs vs contract and vs money in, the **project timeline** (milestones, today, promised date, forecast finish; edit it and tick milestones off), a **pie of the contract** (spent / accepted quotes / left), a **pie of spending by supplier**, bills to pay, receipts with their filed files, quotes, payments, cards still waiting, and its activity. |
 | **Activity log** | Every decision, from Person 3's action log. |
 
 ### Sending replies from the app
@@ -108,6 +108,7 @@ Upload page ──────────────┘                       
 | `app/actions.py` | The complete list of things a click can do. One outbound action (reply to sender); no forward/delete/pay |
 | `app/gmail_client.py` | Gmail draft + send (off by default), threads replies under the original email |
 | `app/ledger.py` | Commit step + dashboard figures (Option A: fills Person 3's gaps, see below) |
+| `app/schedule.py` | Project timelines (`project_schedules.json`, entered by the owner) and the on track / at risk / behind maths |
 | `app/service.py` | Review queue, upload channel, payments |
 | `app/main.py`, `app/static/` | FastAPI backend and the HTML/JS pages |
 | `app/demo_data.py` | Fictional demo data built with the team's real code (only the AI reading is typed in) |
@@ -154,3 +155,14 @@ Upload page ──────────────┘                       
 - **Person 3**: payment extraction from an e-transfer screenshot (OpenAI) is not built; the app has a
   manual payment form for now. `chat_tools.py` could call `app.ledger.project_summaries()`.
 - **Demo date**: quote expiry uses `PAPERTRAIL_TODAY` from `.env` (Person 1), so the demo looks the same on the day.
+
+## How the timeline status is worked out (no AI)
+
+The owner enters a start date, the finish date promised to the client, and milestones with planned
+dates, and ticks them off as the work is done (**Mark done today** or **Edit timeline**).
+
+- **Running late by** = the larger of: how late the last finished milestone was, and how many days
+  the next open milestone is overdue.
+- **Forecast finish** = promised date + running late by (the rest of the plan shifts by the delay).
+- **Behind**: a milestone is overdue, or the promised date has passed. **At risk**: nothing overdue,
+  but the forecast is after the promised date. **On track**: otherwise. **Finished / finished late** when all are done.

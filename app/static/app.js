@@ -476,6 +476,202 @@ const fileLink = (link) => link
   ? el("a", { href: `/api/files/filed?path=${encodeURIComponent(link)}`, target: "_blank", rel: "noopener" }, "open")
   : el("span", { class: "muted" }, "-");
 
+// ---------- charts (SVG built with DOM calls: nothing is parsed as HTML) ----------
+const SVGNS = "http://www.w3.org/2000/svg";
+function svg(tag, attrs = {}, ...kids) {
+  const n = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs)) if (v !== null && v !== undefined) n.setAttribute(k, v);
+  kids.flat().forEach((c) => c !== null && c !== undefined && n.append(c instanceof Node ? c : document.createTextNode(String(c))));
+  return n;
+}
+// Validated categorical order (dataviz skill reference palette, light surface)
+const SERIES = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#6250d6"];
+const OTHER = "#a8a59c";
+const STATUS = { "on track": "good", "finished": "good", "at risk": "warning", "finished late": "warning", "behind": "critical" };
+const STATUS_ICON = { good: "✓", warning: "⚠", critical: "●" };
+
+function statusPill(status) {
+  if (!status) return el("span", { class: "muted small" }, "no timeline");
+  const tone = STATUS[status] || "warning";
+  return el("span", { class: `status ${tone}` }, `${STATUS_ICON[tone]} ${status[0].toUpperCase()}${status.slice(1)}`);
+}
+
+function pie(slices, centerTop, centerBottom) {
+  // slices: [{label, value, color}] ; values > 0. Donut-free: a plain pie, as asked.
+  const total = slices.reduce((a, b) => a + b.value, 0);
+  const R = 90, C = 100;
+  const g = svg("svg", { viewBox: "0 0 200 200", class: "pie", role: "img",
+    "aria-label": slices.map((x) => `${x.label} ${Math.round((x.value / total) * 100)}%`).join(", ") });
+  let a0 = -Math.PI / 2;
+  slices.forEach((x) => {
+    const frac = x.value / total;
+    const title = svg("title", {}, `${x.label}: ${money(x.value)} (${(frac * 100).toFixed(1)}%)`);
+    if (frac >= 0.9999) { g.append(svg("circle", { cx: C, cy: C, r: R, fill: x.color, class: "slice" }, title)); return; }
+    const a1 = a0 + frac * 2 * Math.PI;
+    const p = (a) => `${(C + R * Math.cos(a)).toFixed(2)} ${(C + R * Math.sin(a)).toFixed(2)}`;
+    g.append(svg("path", { d: `M ${C} ${C} L ${p(a0)} A ${R} ${R} 0 ${frac > 0.5 ? 1 : 0} 1 ${p(a1)} Z`,
+      fill: x.color, class: "slice" }, title));
+    a0 = a1;
+  });
+  const legend = el("ul", { class: "legend" }, slices.map((x) => el("li", {},
+    el("span", { class: "swatch", "data-color": x.color }), el("span", { class: "legend-name" }, x.label),
+    el("span", { class: "legend-val money" }, money(x.value)),
+    el("span", { class: "legend-pct" }, `${((x.value / total) * 100).toFixed(1)}%`))));
+  legend.querySelectorAll(".swatch").forEach((sw) => (sw.style.background = sw.dataset.color));
+  return el("div", { class: "pie-wrap" }, g, el("div", {}, centerTop ? el("div", { class: "pie-head" }, centerTop) : null,
+    centerBottom ? el("div", { class: "tile-help" }, centerBottom) : null, legend));
+}
+
+function contractPie(s) {
+  const contract = Number(s.contract), spent = Math.max(0, Number(s.spent)), quotes = Number(s.accepted_quotes);
+  if (!contract) return el("p", { class: "muted small" }, "No contract on this project, so there is nothing to split.");
+  const left = contract - spent - quotes;
+  const slices = [{ label: "Spent so far", value: spent, color: SERIES[0] },
+    { label: "Accepted quotes (still to pay)", value: quotes, color: SERIES[1] }];
+  if (left > 0) slices.push({ label: "Left = margin if no more costs", value: left, color: SERIES[2] });
+  const shown = slices.filter((x) => x.value > 0);
+  if (!shown.length) return el("p", { class: "muted small" }, "Nothing spent or committed yet.");
+  return pie(shown, left >= 0 ? `${money(left)} of ${money(contract)} left` : `Over the contract by ${money(-left)}`,
+    left >= 0 ? `${((left / contract) * 100).toFixed(1)}% of the contract is still margin` : "costs + accepted quotes exceed the contract");
+}
+
+function supplierPie(byVendor, spent) {
+  const pos = byVendor.filter((v) => Number(v.total) > 0);
+  if (!pos.length) return el("p", { class: "muted small" }, "No receipts filed yet.");
+  const top = pos.slice(0, 5).map((v, k) => ({ label: v.vendor, value: Number(v.total), color: SERIES[k] }));
+  const rest = pos.slice(5).reduce((a, v) => a + Number(v.total), 0);
+  if (rest > 0) top.push({ label: `Other (${pos.length - 5} suppliers)`, value: rest, color: OTHER });
+  return pie(top, money(spent), `spent with ${pos.length} supplier${pos.length > 1 ? "s" : ""}`);
+}
+
+// ---------- timeline ----------
+const fmtDay = (iso) => new Date(iso + "T00:00:00").toLocaleDateString("en-CA", { day: "numeric", month: "short" });
+
+function timelineChart(t) {
+  const D = (iso) => new Date(iso + "T00:00:00").getTime();
+  const lo = D(t.start);
+  const hiRaw = Math.max(D(t.promised_end), D(t.today), t.forecast_end ? D(t.forecast_end) : 0,
+    ...t.milestones.map((m) => D(m.done || m.planned)));
+  const hi = hiRaw + (hiRaw - lo) * 0.04;
+  const W = 1000, L = 20, Rr = 20, x = (iso) => L + ((D(iso) - lo) / (hi - lo)) * (W - L - Rr);
+  const y = 70, H = 150;
+  const g = svg("svg", { viewBox: `0 0 ${W} ${H}`, class: "timeline", role: "img",
+    "aria-label": `Timeline from ${t.start} to ${t.promised_end}, ${t.done} of ${t.total} milestones done, status ${t.status}` });
+
+  // month ticks
+  const d0 = new Date(lo); const ticks = [];
+  for (let d = new Date(d0.getFullYear(), d0.getMonth() + 1, 1); d.getTime() <= hi; d.setMonth(d.getMonth() + 1)) ticks.push(new Date(d));
+  ticks.forEach((d) => {
+    const iso = d.toISOString().slice(0, 10), xx = x(iso);
+    g.append(svg("line", { x1: xx, x2: xx, y1: 28, y2: 112, class: "tl-grid" }),
+      svg("text", { x: xx + 4, y: 140, class: "tl-axis" }, d.toLocaleDateString("en-CA", { month: "short", year: d.getMonth() === 0 ? "numeric" : undefined })));
+  });
+  // planned window + elapsed
+  g.append(svg("rect", { x: x(t.start), y: y - 6, width: x(t.promised_end) - x(t.start), height: 12, rx: 6, class: "tl-track" }));
+  const elapsedEnd = D(t.today) < D(t.promised_end) ? t.today : t.promised_end;
+  if (D(t.today) > lo) g.append(svg("rect", { x: x(t.start), y: y - 6, width: Math.max(0, x(elapsedEnd) - x(t.start)), height: 12, rx: 6, class: "tl-elapsed" }));
+  if (D(t.today) > D(t.promised_end)) g.append(svg("rect", { x: x(t.promised_end), y: y - 6, width: x(t.today) - x(t.promised_end), height: 12, rx: 6, class: "tl-over" }));
+
+  // promised, forecast, today markers
+  const flag = (iso, cls, label, row) => g.append(
+    svg("line", { x1: x(iso), x2: x(iso), y1: 22, y2: 112, class: cls }),
+    svg("text", { x: x(iso), y: row, class: `tl-label ${cls}-text`, "text-anchor": x(iso) > W - 140 ? "end" : "middle" }, label));
+  flag(t.promised_end, "tl-promised", `Promised ${fmtDay(t.promised_end)}`, 16);
+  if (t.forecast_end && t.slip_days > 0) flag(t.forecast_end, "tl-forecast", `Forecast ${fmtDay(t.forecast_end)}`, 126);
+  flag(t.today, "tl-today", `Today ${fmtDay(t.today)}`, t.forecast_end && Math.abs(x(t.forecast_end) - x(t.today)) < 90 && t.slip_days > 0 ? 16 : 126);
+  g.append(svg("text", { x: x(t.start), y: 100, class: "tl-axis" }, `Start ${fmtDay(t.start)}`));
+
+  // milestones: numbered markers at the planned date; a late finish is drawn as a line to the done date
+  t.milestones.forEach((m, k) => {
+    const cx = x(m.planned);
+    const title = svg("title", {}, `${k + 1}. ${m.name} - planned ${m.planned}` +
+      (m.done ? `, done ${m.done}` : "") + ` (${m.state}${m.days_late > 0 ? `, ${m.days_late} days` : ""})`);
+    if (m.state === "done late") g.append(svg("line", { x1: cx, x2: x(m.done), y1: y, y2: y, class: "tl-late" }));
+    g.append(svg("circle", { cx, cy: y, r: 9, class: `tl-m ${m.state.replace(/ /g, "-")}` }, title),
+      svg("text", { x: cx, y: y + 4, "text-anchor": "middle", class: `tl-num ${m.state.replace(/ /g, "-")}` }, k + 1));
+  });
+  return g;
+}
+
+function milestoneState(m) {
+  const map = { "done on time": ["good", "✓ Done on time"], "done late": ["warning", `⚠ Done ${m.days_late} day${m.days_late === 1 ? "" : "s"} late`],
+    "overdue": ["critical", `● Overdue ${m.days_late} day${m.days_late === 1 ? "" : "s"}`], "upcoming": ["", "○ Upcoming"] };
+  const [tone, label] = map[m.state] || ["", m.state];
+  return el("span", { class: `status ${tone}` }, label);
+}
+
+async function saveSchedule(id, data) {
+  try {
+    await api(`/api/projects/${encodeURIComponent(id)}/schedule`,
+      { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+    toast("Timeline saved");
+    loadProject(id);
+  } catch (e) { toast(e.message, true); }
+}
+
+function scheduleEditor(id, t) {
+  const startIn = el("input", { type: "date", value: t ? t.start : "" });
+  const endIn = el("input", { type: "date", value: t ? t.promised_end : "" });
+  const rows = el("tbody", {});
+  const addRow = (m = { name: "", planned: "", done: "" }) => {
+    const tr = el("tr", {},
+      el("td", {}, el("input", { type: "text", value: m.name, placeholder: "e.g. Framing", maxlength: 120, class: "ms-name" })),
+      el("td", {}, el("input", { type: "date", value: m.planned, class: "ms-planned" })),
+      el("td", {}, el("input", { type: "date", value: m.done || "", class: "ms-done" })),
+      el("td", {}, el("button", { class: "btn quiet danger-quiet", type: "button", onclick: () => tr.remove() }, "Remove")));
+    rows.append(tr);
+  };
+  (t ? t.milestones : []).forEach(addRow);
+  if (!t) { addRow(); addRow(); }
+  return el("div", { class: "editor" },
+    el("div", { class: "fields" },
+      el("label", { class: "field" }, "Start date", startIn),
+      el("label", { class: "field" }, "Promised finish (to the client)", endIn)),
+    el("table", { class: "table editor-table" },
+      el("thead", {}, el("tr", {}, el("th", {}, "Milestone"), el("th", {}, "Planned date"), el("th", {}, "Done on (leave empty if not done)"), el("th", {}, ""))),
+      rows),
+    el("div", { class: "btn-row" },
+      el("button", { class: "btn", type: "button", onclick: () => addRow() }, "+ Add milestone"),
+      el("button", { class: "btn primary", type: "button", onclick: () => saveSchedule(id, {
+        start: startIn.value, promised_end: endIn.value,
+        milestones: [...rows.querySelectorAll("tr")].map((tr) => ({
+          name: tr.querySelector(".ms-name").value, planned: tr.querySelector(".ms-planned").value,
+          done: tr.querySelector(".ms-done").value || null })).filter((m) => m.name || m.planned) }) }, "Save timeline"),
+      el("button", { class: "btn quiet", type: "button", onclick: () => loadProject(id) }, "Cancel")));
+}
+
+function timelineSection(id, t) {
+  const body = el("div", {});
+  const editBtn = el("button", { class: "btn", type: "button", onclick: () => {
+    body.replaceChildren(scheduleEditor(id, t)); editBtn.hidden = true; } }, t ? "Edit timeline" : "Add timeline");
+  const head = el("div", { class: "section-head" }, el("h2", {}, "Project timeline"),
+    el("div", { class: "section-head-right" }, t ? statusPill(t.status) : null, editBtn));
+  if (!t) {
+    body.append(el("p", { class: "muted" }, "No timeline yet. Add the start date, the finish date promised to the client and the main milestones, then tick them off as the work is done."));
+    return el("section", { class: "box" }, head, body);
+  }
+  const markDone = (k) => saveSchedule(id, { start: t.start, promised_end: t.promised_end,
+    milestones: t.milestones.map((m, i) => ({ name: m.name, planned: m.planned, done: i === k ? t.today : m.done })) });
+  const facts = el("div", { class: "tl-facts" },
+    el("div", {}, el("b", {}, `${t.done} of ${t.total}`), " milestones done", el("div", { class: "tile-help" }, `plan expected ${t.planned_by_today} by today`)),
+    el("div", {}, el("b", {}, `${t.time_pct}%`), " of the time used", el("div", { class: "tile-help" }, t.days_left >= 0 ? `${t.days_left} days to the promised date` : `${-t.days_left} days past the promised date`)),
+    el("div", {}, el("b", {}, t.running_late_days ? `${t.running_late_days} days late` : "On schedule"), el("div", { class: "tile-help" }, "how late the work is running now")),
+    el("div", {}, el("b", {}, t.forecast_end ? fmtDay(t.forecast_end) + " " + t.forecast_end.slice(0, 4) : "-"), " forecast finish",
+      el("div", { class: "tile-help" }, t.slip_days > 0 ? `${t.slip_days} days after the promise` : "on or before the promise")),
+    t.next ? el("div", {}, el("b", {}, "Next: "), t.next.name, el("div", { class: "tile-help" }, `planned ${t.next.planned}`)) : null);
+  body.append(facts, el("div", { class: "tl-wrap" }, timelineChart(t)),
+    el("div", { class: "tl-key" },
+      el("span", {}, el("i", { class: "key good" }), "done on time"), el("span", {}, el("i", { class: "key warning" }), "done late"),
+      el("span", {}, el("i", { class: "key critical" }), "overdue"), el("span", {}, el("i", { class: "key open" }), "upcoming"),
+      el("span", {}, el("i", { class: "key line-promised" }), "promised date"), el("span", {}, el("i", { class: "key line-forecast" }), "forecast finish"),
+      el("span", {}, el("i", { class: "key line-today" }), "today")),
+    table([["n", "#", null, (r) => String(t.milestones.indexOf(r) + 1)], ["name", "Milestone"], ["planned", "Planned"],
+      ["done", "Done", null, (r) => r.done || "-"], ["state", "Status", null, milestoneState],
+      ["act", "", null, (r) => r.done ? "" : el("button", { class: "btn small-btn", type: "button",
+        onclick: () => markDone(t.milestones.indexOf(r)) }, "Mark done today")]], t.milestones, "No milestones."));
+  return el("section", { class: "box" }, head, body);
+}
+
 async function loadProject(id) {
   const box = document.getElementById("project-view");
   document.getElementById("dash-all").hidden = true;
@@ -486,46 +682,36 @@ async function loadProject(id) {
   const s = d.summary, i = d.insights, p = d.project;
   const tile = (label, value, help) => el("div", { class: "tile" }, el("div", { class: "tile-label" }, label),
     el("div", { class: "tile-value" + (Number(value) < 0 ? " neg" : "") }, money(value)), el("div", { class: "tile-help" }, help));
-  const vendorRows = d.by_vendor.map((v) => {
-    const fill = el("div", { class: "bar-fill" });
-    fill.style.width = `${Math.max(0, Math.min(100, Number(v.share) || 0))}%`;
-    return el("div", { class: "vendor" }, el("div", { class: "insight-top" }, el("span", {}, v.vendor),
-      el("b", { class: "money" }, money(v.total))), el("div", { class: "bar" }, fill));
-  });
   const section = (title, ...kids) => el("section", { class: "box" }, el("h2", {}, title), ...kids);
 
   box.replaceChildren(
-    el("a", { href: "#dashboard", class: "back" }, "\u2190 All projects"),
+    el("a", { href: "#dashboard", class: "back" }, "← All projects"),
     el("div", { class: "panel-head" },
       el("div", {}, el("h1", {}, p.name),
-        el("div", { class: "muted small" }, [p.client, p.address, p.client_email].filter(Boolean).join(" \u00b7 ")))),
+        el("div", { class: "muted small" }, [p.client, p.address, p.client_email].filter(Boolean).join(" · "))),
+      d.schedule ? statusPill(d.schedule.status) : null),
     el("div", { class: "tiles" },
       tile("Contract", s.contract, "agreed price"), tile("Received", s.received, "payments in"),
       tile("Pending", s.pending, "still to collect"), tile("Spent", s.spent, `${i.receipt_count} receipts & invoices`),
       tile("Profit so far", s.profit, "received - spent")),
-    el("div", { class: "insights" },
+    el("div", { class: "insights three" },
       bar("Collected from client", i.collected_pct, `${money(s.received)} of ${money(s.contract)}`),
       bar("Costs vs contract", i.spent_of_contract_pct, `${money(s.spent)} spent of ${money(s.contract)}`,
         Number(i.spent_of_contract_pct) > 80 ? "warn" : ""),
       bar("Costs vs money received", i.spent_of_received_pct,
         Number(i.spent_of_received_pct) > 100 ? "spending more than has come in" : "share of payments already spent",
-        Number(i.spent_of_received_pct) > 100 ? "danger" : ""),
-      el("div", { class: "insight" },
-        el("div", { class: "insight-top" }, el("span", {}, "Margin so far"), el("b", { class: Number(i.margin_pct) < 0 ? "neg" : "" }, pct(i.margin_pct))),
-        el("div", { class: "tile-help" }, `Accepted quotes ${money(s.accepted_quotes)} \u00b7 contract left after spent + accepted quotes: `,
-          el("b", {}, i.margin_after_quotes === null ? "-" : money(i.margin_after_quotes))),
-        el("div", { class: "tile-help" }, `HST paid on receipts: ${money(i.hst_paid)}`),
-        el("div", { class: "tile-help" }, `Last receipt: ${i.last_expense || "-"} \u00b7 last payment: ${i.last_payment || "-"}`))),
+        Number(i.spent_of_received_pct) > 100 ? "danger" : "")),
+    timelineSection(p.id, d.schedule),
     el("div", { class: "two-col" },
-      section("Where the money went", vendorRows.length ? el("div", { class: "vendors" }, vendorRows)
-        : el("p", { class: "muted small" }, "No receipts filed yet.")),
-      section(`Bills still to pay (${i.unpaid_count})`,
-        table([["vendor", "Supplier"], ["invoice_no", "Invoice"], ["date", "Date"],
-          ["total", "Amount", "num", (r) => money(r.total)], ["receipt_link", "File", null, (r) => fileLink(r.receipt_link)]],
-          d.unpaid, "Nothing unpaid."))),
+      section("Contract: spent, committed and left", contractPie(s)),
+      section("Spending by supplier", supplierPie(d.by_vendor, Number(s.spent)))),
+    section(`Bills still to pay (${i.unpaid_count})`,
+      table([["vendor", "Supplier"], ["invoice_no", "Invoice"], ["date", "Date"],
+        ["total", "Amount", "num", (r) => money(r.total)], ["receipt_link", "File", null, (r) => fileLink(r.receipt_link)]],
+        d.unpaid, "Nothing unpaid.")),
     d.waiting.length ? section(`Waiting for your review (${d.waiting.length})`,
       el("ul", { class: "waiting" }, d.waiting.map((w) => el("li", {},
-        el("a", { href: `#${w.tab}` }, w.title || w.id), el("span", { class: "muted small" }, ` \u00b7 ${w.kind}${w.flags ? ` \u00b7 ${w.flags} to check` : ""}`))))) : null,
+        el("a", { href: `#${w.tab}` }, w.title || w.id), el("span", { class: "muted small" }, ` · ${w.kind}${w.flags ? ` · ${w.flags} to check` : ""}`))))) : null,
     section("Receipts & invoices", table([["date", "Date"], ["vendor", "Supplier"], ["invoice_no", "Invoice"],
       ["subtotal", "Subtotal", "num", (r) => money(r.subtotal)], ["hst", "HST", "num", (r) => money(r.hst)],
       ["total", "Total", "num", (r) => (r.is_refund ? "-" : "") + money(r.total)],
@@ -542,7 +728,7 @@ async function loadProject(id) {
       ["action", "Action"], ["details", "Details", null, (r) => {
         const x = r.details || {};
         return [x.vendor || x.supplier, x.invoice_no, x.total != null ? money(x.total) : x.amount != null ? money(x.amount) : null,
-          x.approved_by || x.by || x.sent_by ? `by ${x.approved_by || x.by || x.sent_by}` : null].filter(Boolean).join(" \u00b7 ");
+          x.approved_by || x.by || x.sent_by ? `by ${x.approved_by || x.by || x.sent_by}` : null].filter(Boolean).join(" · ");
       }]], d.activity, "Nothing yet.")),
   );
 }
@@ -560,15 +746,19 @@ async function loadDashboard() {
     tile("Profit so far", t.profit, "received - spent"));
   const cols = [["name", "Project", false], ["client", "Client", false], ["contract", "Contract", true],
     ["received", "Received", true], ["pending", "Pending", true], ["spent", "Spent", true],
-    ["profit", "Profit", true], ["unpaid_bills", "Bills still to pay", true], ["accepted_quotes", "Accepted quotes", true]];
+    ["profit", "Profit", true], ["unpaid_bills", "Bills still to pay", true], ["accepted_quotes", "Accepted quotes", true],
+    ["schedule", "Timeline", false]];
+  const sched = d.schedule || {};
   document.getElementById("dash-table").replaceChildren(
     el("thead", {}, el("tr", {}, cols.map(([, label, num]) => el("th", { class: num ? "num" : null }, label)))),
     el("tbody", {}, d.projects.map((p) => el("tr", {}, cols.map(([k, , num]) =>
       el("td", { class: (num ? "num" : "") + (num && Number(p[k]) < 0 ? " neg" : "") },
         k === "name" ? el("a", { href: `#project/${encodeURIComponent(p.project_id)}`, class: "project-link" }, p[k])
+          : k === "schedule" ? (sched[p.project_id] ? el("div", {}, statusPill(sched[p.project_id].status),
+              el("div", { class: "tile-help" }, `due ${sched[p.project_id].promised_end}`)) : el("span", { class: "muted small" }, "-"))
           : num ? money(p[k]) : p[k]))))),
     el("tfoot", {}, el("tr", {}, el("td", {}, "Total"), el("td", {}, ""),
-      cols.slice(2).map(([k]) => el("td", { class: "num" }, money(t[k]))))));
+      cols.slice(2).map(([k, , num]) => el("td", { class: num ? "num" : "" }, num ? money(t[k]) : "")))));
 }
 
 async function loadLog() {

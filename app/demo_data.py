@@ -121,6 +121,33 @@ STEPS = {
 }
 
 
+SCHEDULES = {  # fictional timelines for the demo (on the project page: Edit schedule)
+    "tania-basement": {"start": "2026-08-04", "promised_end": "2026-12-18", "milestones": [
+        {"name": "Permit approved", "planned": "2026-08-14", "done": "2026-08-13"},
+        {"name": "Framing", "planned": "2026-09-04", "done": "2026-09-09"},
+        {"name": "Plumbing & electrical rough-in", "planned": "2026-09-25", "done": "2026-10-03"},
+        {"name": "Rough-in inspection", "planned": "2026-10-09", "done": "2026-10-16"},
+        {"name": "Insulation & drywall", "planned": "2026-10-30", "done": "2026-11-12"},
+        {"name": "Kitchen & bath fit-out", "planned": "2026-11-27", "done": None},
+        {"name": "Flooring & finishes", "planned": "2026-12-09", "done": None},
+        {"name": "Final inspection & handover", "planned": "2026-12-17", "done": None}]},
+    "harper-deck": {"start": "2026-10-01", "promised_end": "2026-11-14", "milestones": [
+        {"name": "Footings", "planned": "2026-10-08", "done": "2026-10-09"},
+        {"name": "Frame & joists", "planned": "2026-10-20", "done": "2026-10-24"},
+        {"name": "Cedar decking", "planned": "2026-11-03", "done": None},
+        {"name": "Railings & stairs", "planned": "2026-11-10", "done": None},
+        {"name": "Stain & handover", "planned": "2026-11-14", "done": None}]},
+    "osei-two-unit": {"start": "2026-09-01", "promised_end": "2027-03-31", "milestones": [
+        {"name": "Footings poured", "planned": "2026-10-12", "done": "2026-10-12"},
+        {"name": "Foundation walls", "planned": "2026-11-06", "done": "2026-11-04"},
+        {"name": "Framing", "planned": "2026-12-04", "done": None},
+        {"name": "Rough-ins & inspection", "planned": "2027-01-15", "done": None},
+        {"name": "Drywall", "planned": "2027-02-12", "done": None},
+        {"name": "Finishes", "planned": "2027-03-19", "done": None},
+        {"name": "Final inspection & handover", "planned": "2027-03-29", "done": None}]},
+}
+
+
 def _write_jsonl(path: Path, rows: list[dict]):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
@@ -134,6 +161,11 @@ def build_demo(outputs: Path, force: bool = False) -> None:
     from receipt_schema import Receipt                # Person 2
     from receipt_validation import validate_amounts   # Person 2
     from reply_drafts import check_and_fill           # Person 1
+
+    sched_file = outputs.parent / "project_schedules.json"
+    if not sched_file.exists() or force:
+        sched_file.parent.mkdir(parents=True, exist_ok=True)
+        sched_file.write_text(json.dumps(SCHEDULES, indent=2), encoding="utf-8")
 
     marker = outputs / "receipt_reviews_all.jsonl"
     if marker.exists() and not force:
