@@ -43,7 +43,15 @@
     <section id="tab-inbox" class="panel" hidden>
       <div class="panel-head">
         <h1>Inbox</h1>
-        <label class="toggle"><input type="checkbox" class="show-done" data-tab="inbox"> Show completed</label>
+        <div class="head-actions">
+          <select id="agent-source" title="Which inbox the email agent reads">
+            <option value="sample">Sample inbox</option>
+            <option value="unseen">Unseen test emails</option>
+            <option value="gmail">Gmail (after gmail_intake.py)</option>
+          </select>
+          <button id="agent-btn" class="btn primary" title="Runs the email agent as one LangGraph graph per new email, up to the human-review pause">Run email agent</button>
+          <label class="toggle"><input type="checkbox" class="show-done" data-tab="inbox"> Show completed</label>
+        </div>
       </div>
       <div class="cards" id="list-inbox"></div>
     </section>

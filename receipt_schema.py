@@ -1,29 +1,9 @@
-from typing import Literal
-from datetime import date
-from decimal import Decimal
-from pydantic import BaseModel, Field
+"""
+receipt_schema.py - Person 2's receipt models. They now live in the shared schemas.py;
+this file only imports them, so `from receipt_schema import Receipt` keeps working.
+"""
 
-
-class ReceiptItem(BaseModel):
-    description: str
-    quantity: Decimal | None = None
-    unit_price: Decimal | None = None
-    amount: Decimal | None = None
-
-
-class Receipt(BaseModel):
-    supplier: str | None = None
-    receipt_date: date | None = None
-    invoice_number: str | None = None
-    items: list[ReceiptItem] = Field(default_factory=list)
-    subtotal: Decimal | None = None
-    tax: Decimal | None = None
-    tax_rate: Decimal | None = None
-    total: Decimal | None = None
-    currency: str | None = None
-    payment_method: str | None = None
-    payment_status: Literal["paid", "unpaid", "partially_paid"] | None = None
-    is_refund: bool | None = None
+from schemas import Receipt, ReceiptItem  # noqa: F401
 
 
 if __name__ == "__main__":

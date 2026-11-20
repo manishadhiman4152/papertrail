@@ -959,5 +959,18 @@ document.getElementById("sync-btn").addEventListener("click", async () => {
     await refresh();
   } catch (e) { toast(e.message, true); }
 });
+document.getElementById("agent-btn").addEventListener("click", async () => {
+  const btn = document.getElementById("agent-btn");
+  btn.disabled = true; btn.textContent = "Agent working...";
+  try {
+    const r = await post("/api/agent/run", { source: document.getElementById("agent-source").value });
+    const parts = [`${r.processed.length} email(s) read`, `${r.cards} card(s) made`];
+    if (r.skipped_already_done) parts.push(`${r.skipped_already_done} already done`);
+    toast(parts.join(" \u00b7 "));
+    r.errors.forEach((e) => toast(e, true));
+    await refresh();
+  } catch (e) { toast(e.message, true); }
+  finally { btn.disabled = false; btn.textContent = "Run email agent"; }
+});
 setupUpload();
 if (!route()) refresh();

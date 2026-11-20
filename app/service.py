@@ -109,6 +109,21 @@ def decide(item_id: str, decision: dict) -> ReviewItem:
         item = ReviewItem.model_validate(state["item"])
         _save(item)
 
+        # A receipt was filed: the memory learned something. Refresh the suggestion on waiting
+        # receipt cards from the same supplier that have no project yet.
+        if item.kind == "receipt" and item.status == "committed":
+            from . import memory
+            supplier = (item.payload.get("receipt") or {}).get("supplier")
+            for other in list_items({"receipt"}):
+                o_sup = (other.payload.get("receipt") or {}).get("supplier")
+                if memory.supplier_key(o_sup) != memory.supplier_key(supplier) or \
+                        (other.match and other.match.project_id):
+                    continue
+                mem = memory.recall(o_sup)
+                if mem and "project_id" in mem:
+                    _save(other.model_copy(update={"match": MatchSuggestion(
+                        project_id=mem["project_id"], reason=mem["reason"])}))
+
         # Human chose the project for an email: use it as the default on that email's receipt cards.
         if item.kind == "ask_project" and item.status == "committed":
             pid = item.outcome.get("project_id")
@@ -281,3 +296,62 @@ def fill_amounts(item_id: str, body: str, sender_checked: bool) -> dict:
     ledger.log("reply amounts filled", {"review_id": item_id, "project": pid, "filled": values,
                                         "sender_checked": sender_checked, "by": settings.reviewer})
     return {"body": body, "values": values, "project_id": pid}
+
+
+# ---------------------------------------------------------------------------------------
+# The email agent as one LangGraph graph (app/agent_graph.py)
+# ---------------------------------------------------------------------------------------
+
+EMAIL_SOURCES = {"sample": ROOT / "sample_inbox" / "emails.json",
+                 "unseen": ROOT / "sample_inbox" / "unseen_emails.json",
+                 "gmail": ROOT / "outputs" / "gmail_inbox.json"}
+
+
+def run_agent(source: str = "sample", email_ids: list[str] | None = None, limit: int = 25) -> dict:
+    """Run the email graph on emails that have no cards yet. Needs the AI key (Person 1's .env)."""
+    path = EMAIL_SOURCES.get(source)
+    if path is None:
+        raise GuardrailError(f"Unknown source '{source}'")
+    if not path.exists():
+        raise GuardrailError(f"{path.name} not found" + (" - run Person 1's gmail_intake.py first"
+                                                        if source == "gmail" else ""))
+    emails = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+    with _db() as conn:
+        seen = {json.loads(r[0]).get("source") for r in conn.execute("SELECT data FROM items")}
+    done, cards, errors, skipped = [], 0, [], 0
+    g = get_graph()
+    for email in emails:
+        if email_ids and email["id"] not in email_ids:
+            continue
+        if f"email:{email['id']}" in seen or g.email_result(email["id"]):
+            skipped += 1
+            continue
+        if len(done) >= limit:
+            break
+        try:
+            with _lock:
+                for card in g.run_email(email):
+                    _save(ReviewItem.model_validate(card))
+                    cards += 1
+            done.append(email["id"])
+        except SystemExit as e:                              # no API key in .env
+            raise GuardrailError(f"AI not configured ({e})")
+        except GuardrailError as e:
+            errors.append(str(e))
+        except Exception as e:
+            errors.append(f"{email['id']}: {type(e).__name__}: {str(e)[:120]}")
+    return {"processed": done, "cards": cards, "skipped_already_done": skipped, "errors": errors}
+
+
+def email_trace(email_id: str) -> dict | None:
+    """What the email graph did for one email: the agent's steps, the result, the code notes."""
+    values = get_graph().email_result(email_id)
+    if not values:
+        return None
+    r = values.get("result") or {}
+    return {"email_id": email_id, "category": r.get("category"), "route": r.get("route"),
+            "project_id": r.get("project_id"), "project_status": r.get("project_status"),
+            "summary": r.get("summary"), "notes": r.get("notes") or [],
+            "model_calls": values.get("model_calls"), "steps": values.get("steps") or [],
+            "cards": [c["id"] for c in values.get("cards") or []],
+            "decided": [{"id": x["id"], "status": x["status"]} for x in values.get("reviews") or []]}

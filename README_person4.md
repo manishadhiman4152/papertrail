@@ -38,7 +38,7 @@ Click **Load new items** in the app whenever the agents have produced new output
 ```powershell
 python -m pytest
 ```
-67 tests, about 20 seconds, no API key needed.
+80 tests, about 35 seconds, no API key needed.
 
 If PowerShell refuses to activate the venv: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
 
@@ -101,9 +101,11 @@ Upload page ──────────────┘                       
 
 | File | What it does |
 |---|---|
-| `app/models.py` | Work-plan schemas + `ReviewItem` (added `id`, `status`, `created_at`) + `Decision` |
+| `schemas.py` (shared) | All team models in one file; `app/models.py` just imports them |
+| `app/agent_graph.py` | The whole flow for one email as ONE LangGraph graph: agent <-> tools loop, Person 1's code rules, reply drafts, receipt reading, cards, parallel human review |
+| `app/memory.py` | Long-term memory: what humans decided before for a supplier, read before keyword matching |
 | `app/adapters.py` | Person 1/2 output files -> cards. All email/document text cleaned as untrusted |
-| `app/graph.py` | LangGraph flow with `interrupt()`; SQLite checkpoints, so waiting cards survive a restart |
+| `app/graph.py` | The review subgraph with `interrupt()` (used by the email graph and by the card graph); SQLite checkpoints, so waiting cards survive a restart |
 | `app/guardrails.py` | Pydantic checks on AI output, action allowlist, untrusted-text scanner, decision checks |
 | `app/actions.py` | The complete list of things a click can do. One outbound action (reply to sender); no forward/delete/pay |
 | `app/gmail_client.py` | Gmail draft + send (off by default), threads replies under the original email |
@@ -142,15 +144,19 @@ Upload page ──────────────┘                       
 | Money as float | `Decimal` for all maths |
 | - | Mandana's `calculate_project_summary()` and `logger.py` are used as they are |
 
+## The email agent inside the app (one LangGraph graph)
+
+**Inbox -> Run email agent** runs `app/agent_graph.py` on every new email of the chosen inbox (needs the
+key in `.env`). Each email is one saved graph run; its cards appear in the app and wait at the review
+pause. `GET /api/agent/trace/<email id>` shows the agent's tool calls, the code notes and which cards
+were decided. The tests run the same graph with a fake model (`tests/fake_llm.py`).
+
 ## Still open for the team
 
 - **Send button**: MJ's handoff (`docs/HANDOFF_PERSON1.md`) asked for no Send button; we added one
   with the safeguards above. Please update the handoff so the docs match.
-- **Shared `schemas.py`**: three models exist (Person 1 `TriageResult`, Person 2 `Receipt`, work plan
-  `ExtractedReceipt`). `app/models.py` holds the work-plan ones + `ReviewItem`; please agree where they live.
-- **Person 2**: the rapidfuzz first pass, OpenAI for unclear matches and the SQLite memory are not built yet.
-  The app already saves every human project correction to `app_state/project_corrections.jsonl`
-  for that memory to learn from. `run_pipeline.py` reads only `sample_inbox/emails.json` (not Gmail)
+- **Person 2**: the rapidfuzz first pass and OpenAI for unclear matches are not built yet. (The memory
+  of human decisions is now in `app/memory.py`.) `run_pipeline.py` reads only `sample_inbox/emails.json` (not Gmail)
   and only page 1 of a PDF.
 - **Person 3**: payment extraction from an e-transfer screenshot (OpenAI) is not built; the app has a
   manual payment form for now. `chat_tools.py` could call `app.ledger.project_summaries()`.

@@ -69,6 +69,26 @@ def info():
             "open_quotes": ledger.open_quotes()}
 
 
+class AgentRunBody(BaseModel):
+    source: str = "sample"
+    email_ids: list[str] | None = None
+    limit: int = 25
+
+
+@app.post("/api/agent/run")
+def agent_run(body: AgentRunBody):
+    """Run the email agent as one LangGraph graph per email, up to the human-review pauses."""
+    return service.run_agent(body.source, body.email_ids, min(max(body.limit, 1), 50))
+
+
+@app.get("/api/agent/trace/{email_id}")
+def agent_trace(email_id: str):
+    t = service.email_trace(email_id)
+    if not t:
+        raise HTTPException(404, "this email was not run through the email graph")
+    return t
+
+
 @app.post("/api/sync")
 def sync():
     return service.sync()

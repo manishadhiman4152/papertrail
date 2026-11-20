@@ -162,3 +162,61 @@ def test_a_quote_cannot_be_closed_twice_or_from_another_project(queue):
 def test_only_receipts_can_close_quotes(queue):
     with pytest.raises(GuardrailError, match="Only a receipt"):
         queue.decide("quote-E09", {"action": "accept", "project_id": "osei-two-unit", "closes_quote": "x"})
+
+
+# ---- long-term memory: project matching reads past human decisions first ----
+
+def test_memory_learns_supplier_to_project_and_is_read_first(queue):
+    from app import memory
+    assert memory.recall("THE HOME DEPOT #7032") is None                       # never filed yet
+    # E02 Home Depot: no job named, a human picks Harper (a correction of 'no project')
+    queue.decide("receipt-E02-HD-7032-117730-pdf", {"action": "confirm", "project_id": "harper-deck"})
+    mem = memory.recall("Home Depot")                                            # same supplier, other spelling
+    assert mem["project_id"] == "harper-deck" and "1 of them a correction" in mem["reason"]
+
+
+def test_upload_uses_memory(queue, monkeypatch):
+    from app import service
+    from schemas import Receipt
+    queue.decide("receipt-E02-HD-7032-117730-pdf", {"action": "confirm", "project_id": "harper-deck"})
+    monkeypatch.setattr(service, "_extract", lambda img: (Receipt(
+        supplier="THE HOME DEPOT #7032", receipt_date="2026-11-18", invoice_number="7032-120001",
+        subtotal="100.00", tax="13.00", total="113.00", currency="CAD"), None))
+    from app.config import ROOT
+    pdf = (ROOT / "sample_inbox" / "attachments" / "HD_7032-117730.pdf").read_bytes()
+    card = service.upload([("hd.pdf", pdf)], note="")[0]                        # no job in the note
+    assert card.match.project_id == "harper-deck"
+    assert card.match.reason.startswith("Learned from past decisions")
+
+
+def test_mixed_history_does_not_guess(queue):
+    from app import memory
+    from app.models import ReviewItem
+    queue.decide("receipt-E02-HD-7032-117730-pdf", {"action": "confirm", "project_id": "harper-deck"})
+    second = queue.get_item("receipt-E02-HD-7032-117730-pdf").payload
+    other = ReviewItem(id="receipt-X-HD", kind="receipt", payload={**second, "receipt": {
+        **second["receipt"], "invoice_number": "7032-999"}})
+    other = queue._add(other)
+    queue.decide(other.id, {"action": "confirm", "project_id": "osei-two-unit"})
+    mem = memory.recall("Home Depot")
+    assert "project_id" not in mem and "several projects" in mem["note"]
+
+
+def test_explicit_job_in_the_document_beats_habit(queue):
+    from app import memory
+    queue.decide("receipt-E01-receipt-R-56204-pdf", {"action": "confirm", "project_id": "tania-basement"})
+    match, flags = memory.apply({"project_id": "harper-deck", "reason": "Matched: harper"}, "RONA WATERLOO")
+    assert match["project_id"] == "harper-deck" and "past filings" in flags[0]
+    match, flags = memory.apply({"project_id": None, "reason": "No project clue found."}, "Rona Waterloo")
+    assert match["project_id"] == "tania-basement" and match["source"] == "memory" and flags == []
+
+
+def test_waiting_card_from_same_supplier_is_updated(queue):
+    from app.models import ReviewItem
+    first = queue.get_item("receipt-E02-HD-7032-117730-pdf")
+    twin = ReviewItem(id="receipt-Y-HD", kind="receipt", payload={**first.payload, "receipt": {
+        **first.payload["receipt"], "invoice_number": "7032-555"}})
+    twin = queue._add(twin)
+    assert not (twin.match and twin.match.project_id)
+    queue.decide(first.id, {"action": "confirm", "project_id": "harper-deck"})
+    assert queue.get_item("receipt-Y-HD").match.project_id == "harper-deck"

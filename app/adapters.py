@@ -157,6 +157,11 @@ def receipt_card(record: dict, emails: dict, manifest: dict) -> ReviewItem:
     for item in data["items"]:
         item["description"] = clean_text(item.get("description"), 200)
 
+    # Long-term memory first: what humans decided before for this supplier (app/memory.py).
+    from . import memory
+    project_match, memory_flags = memory.apply(record.get("project_match"), data.get("supplier"))
+    flags += memory_flags
+
     item_id = record.get("review_id") or f"receipt-{eid}-{_slug(filename)}"
     return ReviewItem(
         id=item_id, kind="receipt", source=f"email:{eid}" if email else "upload",
@@ -165,7 +170,7 @@ def receipt_card(record: dict, emails: dict, manifest: dict) -> ReviewItem:
                  "images": [str(i).replace("\\", "/") for i in images],
                  "receipt": data, "email": email_view(email),
                  "extraction_method": record.get("extraction_method", "")},
-        flags=flags, match=match_from_person2(record.get("project_match")))
+        flags=flags, match=match_from_person2(project_match))
 
 
 def receipt_cards() -> list[ReviewItem]:
@@ -180,12 +185,20 @@ def receipt_cards() -> list[ReviewItem]:
 # ---------------------------------------------------------------------------------------
 
 def person1_cards() -> list[ReviewItem]:
+    """Cards from Person 1's output files (run_inbox.py + reply_drafts.py)."""
     out = settings.outputs
     tag = f"{settings.mode}{settings.suffix}"
-    queue = load_jsonl(out / f"review_queue_{tag}.jsonl")
-    drafts = {d["email_id"]: d for d in load_jsonl(out / f"reply_drafts_{tag}.jsonl")}
-    results = {r["email_id"]: r for r in load_jsonl(out / f"results_{tag}.jsonl")}
-    emails = load_emails()
+    return cards_from_person1(load_jsonl(out / f"review_queue_{tag}.jsonl"),
+                              load_jsonl(out / f"reply_drafts_{tag}.jsonl"),
+                              load_jsonl(out / f"results_{tag}.jsonl"), load_emails())
+
+
+def cards_from_person1(queue: list[dict], draft_rows: list[dict], result_rows: list[dict],
+                       emails: dict) -> list[ReviewItem]:
+    """Person 1's queue format -> cards. Used for the output files AND by the LangGraph email
+    flow (app/agent_graph.py), which produces the same records in memory."""
+    drafts = {d["email_id"]: d for d in draft_rows}
+    results = {r["email_id"]: r for r in result_rows}
 
     items = []
     for card in queue:
