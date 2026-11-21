@@ -220,3 +220,21 @@ def test_waiting_card_from_same_supplier_is_updated(queue):
     assert not (twin.match and twin.match.project_id)
     queue.decide(first.id, {"action": "confirm", "project_id": "harper-deck"})
     assert queue.get_item("receipt-Y-HD").match.project_id == "harper-deck"
+
+
+def test_old_saved_state_is_upgraded_and_cards_still_work(queue, demo_env):
+    """A version-1 state (paused cards in the old graph shape) must not break clicks."""
+    from app import graph, service
+    from app.config import settings
+    graph.reset_graph()
+    (settings.state_dir / "state_version.txt").unlink(missing_ok=True)
+    ck = settings.state_dir / "checkpoints.db"
+    ck.write_bytes(b"old format")                     # stands in for the old checkpoint file
+    for f in settings.state_dir.glob("checkpoints.db-*"):
+        f.unlink()
+    moved = service.upgrade_state()
+    assert moved == len(service.list_items())
+    assert (settings.state_dir / "checkpoints.before-v2.db").exists()
+    item = service.decide(E03, {"action": "confirm", "project_id": "overhead"})
+    assert item.status == "committed"
+    assert service.upgrade_state() is None             # only once

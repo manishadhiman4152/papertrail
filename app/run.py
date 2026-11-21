@@ -34,7 +34,17 @@ def main():
     else:
         settings.configure(ROOT, outputs=ROOT / "outputs", suffix=args.suffix)
 
+    # Is the port free? (an older Paper Trail window may still be running)
+    import socket
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        if s.connect_ex(("127.0.0.1", args.port)) == 0:
+            raise SystemExit(f"Port {args.port} is already in use - probably an older Paper Trail window is "
+                             f"still running. Close it (Ctrl+C in that window) or start with --port {args.port + 1}.")
+
     from . import service
+    moved = service.upgrade_state()
+    if moved is not None:
+        print(f"Saved state upgraded to the new version: {moved} waiting card(s) moved over.")
     result = service.sync()
     print(f"Review queue: {result['added']} new card(s), {result['already_in_queue']} already waiting.")
     print(f"Open http://127.0.0.1:{args.port}  (Ctrl+C to stop)")

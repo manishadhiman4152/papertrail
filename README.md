@@ -166,9 +166,17 @@ In demo mode the receipt *reading* is replaced by values typed from the sample P
   `python pdf_to_images.py`, `python run_pipeline.py`, then `python -m app.run` and **Load new items**.
 * Sending replies for real: `PAPERTRAIL_GMAIL_SEND=1` in `.env` (uses Person 1's Gmail setup).
 
+### If it does not start or the buttons do nothing
+* **"Port 8000 is already in use"** – an older Paper Trail window is still running: press Ctrl+C there,
+  or start with `--port 8001` and open http://127.0.0.1:8001.
+* **Clicks fail after updating** – start once with the new version: it upgrades the saved state by
+  itself ("Saved state upgraded…"). For the demo, `python -m app.run --demo --reset` starts clean.
+* **Page looks half old, half new** – reload with Ctrl+F5.
+* **`ModuleNotFoundError`** – the virtual environment is not active, or run `pip install -r requirements.txt` again.
+
 ### Tests (no API key needed – the email graph is tested with a fake model)
 ```powershell
-python -m pytest            # 80 tests, about 35 seconds
+python -m pytest            # 81 tests, about 40 seconds
 python evaluate.py          # Person 1's comparison of rules / single / agent (needs the key)
 ```
 

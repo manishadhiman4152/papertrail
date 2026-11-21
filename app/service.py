@@ -15,7 +15,7 @@ from pathlib import Path
 
 from . import adapters, ledger
 from .config import ROOT, settings
-from .graph import get_graph
+from .graph import get_graph, reset_graph
 from .guardrails import GuardrailError, clean_text
 from .models import MatchSuggestion, ReviewItem
 
@@ -355,3 +355,36 @@ def email_trace(email_id: str) -> dict | None:
             "model_calls": values.get("model_calls"), "steps": values.get("steps") or [],
             "cards": [c["id"] for c in values.get("cards") or []],
             "decided": [{"id": x["id"], "status": x["status"]} for x in values.get("reviews") or []]}
+
+
+# ---------------------------------------------------------------------------------------
+# Upgrading saved state from an earlier version of the app
+# ---------------------------------------------------------------------------------------
+
+STATE_VERSION = "2"   # 2 = review subgraph inside the card / email graphs (21 Nov 2026)
+
+
+def upgrade_state() -> int | None:
+    """An earlier version saved its paused cards in a different graph shape, so clicks on them
+    would fail. Keep the old checkpoint file aside and pause every waiting card again in the new
+    graph. Nothing in the ledger, the files or the history of decided cards changes.
+    Returns the number of cards moved over, or None when nothing had to be done."""
+    settings.state_dir.mkdir(parents=True, exist_ok=True)
+    marker = settings.state_dir / "state_version.txt"
+    if marker.exists() and marker.read_text().strip() == STATE_VERSION:
+        return None
+    old = settings.state_dir / "checkpoints.db"
+    waiting = list_items() if (settings.state_dir / "queue.db").exists() else []
+    moved = None
+    if old.exists() or waiting:
+        reset_graph()
+        for suffix in ("", "-wal", "-shm"):
+            f = settings.state_dir / f"checkpoints.db{suffix}"
+            if f.exists():
+                f.replace(settings.state_dir / f"checkpoints.before-v{STATE_VERSION}.db{suffix}")
+        with _lock:
+            for item in waiting:
+                _add(item)
+        moved = len(waiting)
+    marker.write_text(STATE_VERSION)
+    return moved

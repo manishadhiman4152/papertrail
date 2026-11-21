@@ -38,7 +38,7 @@ Click **Load new items** in the app whenever the agents have produced new output
 ```powershell
 python -m pytest
 ```
-80 tests, about 35 seconds, no API key needed.
+81 tests, about 40 seconds, no API key needed.
 
 If PowerShell refuses to activate the venv: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
 
@@ -49,12 +49,13 @@ If PowerShell refuses to activate the venv: `Set-ExecutionPolicy -Scope CurrentU
 The look follows the team's "Paper Trail ERP" mock-up: a left rail (Work / Sheets / Tools), **teal for
 automated steps, amber where a human decides**, red for guards, a light and a dark theme (button top right).
 
-| Tab | What you do there |
+| Page (left rail) | What you do there |
 |---|---|
-| **Receipts** | One card per receipt/invoice: page image, extracted fields, warnings, suggested project, and **"This invoice is for"** an accepted quote (pre-selected when the supplier matches; filing the invoice closes that quote so it is not counted twice). **Confirm and file**, **Edit**, **Discard**. |
-| **Inbox** | Suspicious emails (red, only Dismiss), "which project?" questions, payments to confirm, quote cards (**Save as quote**, **Mark accepted**, **Discard**), client messages with an editable reply draft (**Send**, **Save as draft**, **Copy reply**, **Dismiss**). |
-| **Upload** | Batch upload of receipt photos/PDFs (Person 1's PDF-to-image + Person 2's extraction run live). Form to record a payment received. From a client email (**Record a payment...**), the email is shown on the left with its amounts as click-to-fill buttons. |
-| **Dashboard** | Per project: contract, received, pending, spent, profit, bills still to pay, accepted quotes and **timeline status** (on track / at risk / behind). Click a project name for its own page: collected %, costs vs contract and vs money in, the **project timeline** (milestones, today, promised date, forecast finish; edit it and tick milestones off), a **pie of the contract** (spent / accepted quotes / left), a **pie of spending by supplier**, bills to pay, receipts with their filed files, quotes, payments, cards still waiting, and its activity. |
+| **Dashboard** | Flow strip, money tiles, every project with its timeline status, "Needs your decision", recent activity. Click a project for its own page (timeline, pie charts, bills, receipts, quotes, payments). |
+| **Receipts** | One card per receipt/invoice: image, extracted fields, labelled checks, suggested project (memory first), "This invoice is for" a quote. **Confirm and file**, **Edit**, **Discard**. |
+| **Inbox** | **Run email agent**; suspicious emails (only Dismiss), "which project?", payments to confirm, quotes, client messages with reply drafts (**Send**, **Save as draft**, **Copy reply**, **Dismiss**). |
+| **Upload & payments** | Batch upload of receipt photos/PDFs; record a payment received (from an email card the email shows on the left). |
+| **Expenses / Quotes / Payments** | The sheet rows, read-only, with totals and links to the filed documents. |
 | **Activity log** | Every decision, from Person 3's action log. |
 
 ### Sending replies from the app

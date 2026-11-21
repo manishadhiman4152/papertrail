@@ -35,6 +35,8 @@ async def security_headers(request: Request, call_next):
         "font-src https://fonts.gstatic.com; script-src 'self'; "
         "object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
     response.headers["X-Content-Type-Options"] = "nosniff"
+    if request.url.path == "/" or request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-cache"      # never mix an old app.js with a new page
     response.headers["Referrer-Policy"] = "no-referrer"
     return response
 
