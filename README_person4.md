@@ -46,6 +46,9 @@ If PowerShell refuses to activate the venv: `Set-ExecutionPolicy -Scope CurrentU
 
 ## What is in the app
 
+The look follows the team's "Paper Trail ERP" mock-up: a left rail (Work / Sheets / Tools), **teal for
+automated steps, amber where a human decides**, red for guards, a light and a dark theme (button top right).
+
 | Tab | What you do there |
 |---|---|
 | **Receipts** | One card per receipt/invoice: page image, extracted fields, warnings, suggested project, and **"This invoice is for"** an accepted quote (pre-selected when the supplier matches; filing the invoice closes that quote so it is not counted twice). **Confirm and file**, **Edit**, **Discard**. |

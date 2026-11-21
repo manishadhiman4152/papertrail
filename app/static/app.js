@@ -3,7 +3,7 @@
 // so nothing inside an email can run as code in this page.
 "use strict";
 
-const state = { info: null, projects: [], tab: "receipts", showDone: { receipts: false, inbox: false } };
+const state = { info: null, projects: [], tab: "dashboard", showDone: { receipts: false, inbox: false } };
 
 // ---------- small helpers ----------
 function el(tag, attrs = {}, ...children) {
@@ -23,7 +23,8 @@ function el(tag, attrs = {}, ...children) {
 }
 
 function add(parent, ...children) {
-  for (const c of children.flat()) if (c !== null && c !== undefined && c !== false) parent.append(c);
+  const target = parent.body || parent;
+  for (const c of children.flat()) if (c !== null && c !== undefined && c !== false) target.append(c);
   return parent;
 }
 
@@ -58,9 +59,23 @@ function post(path, data) {
 }
 
 // ---------- shared card parts ----------
-function flagList(flags, red = false) {
-  if (!flags || !flags.length) return null;
-  return el("ul", { class: "flags" + (red ? " red" : "") }, flags.map((f) => el("li", {}, f)));
+function flagSeverity(text, red) {
+  const t = text.toLowerCase();
+  if (t.includes("aimed at an ai") || t.includes("do not act") || t.includes("flagged")) return ["err", "Guard"];
+  if (red || t.includes("duplicate") || t.includes("not filed") || t.includes("failed") || t.includes("did not match")
+      || t.includes("missing") || t.includes("by hand")) return ["err", "Check"];
+  if (t.startsWith("excluded") || t.includes("learned") || t.includes("only page 1")) return ["info", "Note"];
+  return ["warn", "Warning"];
+}
+
+function flagList(flags, red = false, passedText = null) {
+  if (!flags || !flags.length) {
+    return passedText ? el("ul", { class: "flags" }, el("li", { class: "flag ok" }, el("b", {}, "Passed"), el("span", {}, passedText))) : null;
+  }
+  return el("ul", { class: "flags" }, flags.map((f) => {
+    const [sev, label] = flagSeverity(f, red);
+    return el("li", { class: `flag ${sev}` }, el("b", {}, label), el("span", {}, f));
+  }));
 }
 
 function projectSelect(selected, disabled = false) {
@@ -114,11 +129,21 @@ function outcomeBox(item) {
 
 function cardShell(item, kindLabel, title, right, extraClass = "") {
   const done = item.status !== "pending";
-  return el("article", { class: `card ${extraClass}${done ? " done" : ""}`, "data-id": item.id },
-    el("div", { class: "card-head" },
-      el("div", {}, el("div", { class: "card-kind" + (extraClass ? " red" : "") }, kindLabel), el("h3", {}, title)),
-      done ? el("span", { class: "pill " + (item.status === "committed" ? "ok" : "") },
-        item.outcome && item.outcome.action === "send_reply" ? "sent" : item.status) : right));
+  const guard = extraClass === "flagcard";
+  const tag = done
+    ? el("span", { class: item.status === "committed" ? "done-tag" : "muted small" },
+        item.outcome && item.outcome.action === "send_reply" ? "Sent" : item.status === "committed" ? "Done" : "Discarded")
+    : guard ? el("span", { class: "guard-tag" }, "Do not act") : el("span", { class: "decide-tag" }, "Needs your decision");
+  const p = item.payload || {};
+  const src = item.source === "upload" ? `Upload · ${p.source_file || ""}`
+    : item.source === "manual" ? "Typed in" : p.email_id ? `Email ${p.email_id}${p.source_file ? " · " + p.source_file : ""}` : "";
+  const body = el("div", { class: "card-b" }, el("h3", {}, title));
+  const card = el("article", { class: `card ${extraClass}${done ? " done" : guard ? "" : " ready"}`, "data-id": item.id },
+    el("div", { class: "card-h" }, tag, el("span", { class: "pill " + (guard ? "red" : "cls") }, kindLabel),
+      done ? null : right, el("span", { class: "src" }, src)),
+    body);
+  card.body = body;
+  return card;
 }
 
 async function act(item, payload, button) {
@@ -231,7 +256,7 @@ function receiptCard(item) {
         p.source_path ? el("a", { class: "small", href: `/api/items/${encodeURIComponent(item.id)}/source`, target: "_blank" }, "Open original file") : null),
       el("div", {},
         from ? el("p", { class: "muted small" }, from) : null,
-        fields, items, flagList(item.flags),
+        fields, items, flagList(item.flags, false, "Amounts add up, no duplicate found, project suggestion below."),
         el("div", { class: "project-row" },
           el("label", { class: "field" }, "File under project", select), suggestion(item.match)),
         pending ? el("div", { class: "project-row quote-row" },
@@ -312,6 +337,7 @@ function emailCard(item) {
       toast("Filled from the project records: " + Object.entries(r.values).map(([k, v]) => `${k.replace(/_/g, " ")} ${v}`).join(", "));
     } catch (err) { toast(err.message, true); }
   } }, "Fill in the amounts from the project records");
+  fillBtn.className = "btn auto";
   const fillRow = el("div", { class: "todo-step" },
     el("span", { class: "step-no" }, unverified ? "2" : "1"),
     el("div", {},
@@ -386,7 +412,7 @@ function emailCard(item) {
 // ---------- suspicious / ask-project / payment cards ----------
 function flagCard(item) {
   const p = item.payload;
-  const card = cardShell(item, "Suspicious - do not act", (p.email && p.email.subject) || "Suspicious email",
+  const card = cardShell(item, "Suspicious email", (p.email && p.email.subject) || "Suspicious email",
     el("span", { class: "pill red" }, "blocked"), "flagcard");
   add(card, 
     el("p", { class: "summary" }, p.summary || ""),
@@ -779,15 +805,103 @@ async function loadDashboard() {
           : num ? money(p[k]) : p[k]))))),
     el("tfoot", {}, el("tr", {}, el("td", {}, "Total"), el("td", {}, ""),
       cols.slice(2).map(([k, , num]) => el("td", { class: num ? "num" : "" }, num ? money(t[k]) : "")))));
+
+  // flow strip, decisions, recent activity
+  const c = (state.info && state.info.counts) || { receipts: 0, inbox: 0 };
+  const [expenses, log] = await Promise.all([api("/api/ledger/Expenses"), api("/api/log?limit=6")]);
+  const behind = Object.values(sched).filter((x) => x.status === "behind").length;
+  const active = d.projects.filter((x) => Number(x.contract) > 0).length;
+  document.getElementById("dash-eyebrow").textContent =
+    new Date().toLocaleDateString("en-CA", { weekday: "short", month: "short", day: "numeric", year: "numeric" }) +
+    ` · ${active} active project${active === 1 ? "" : "s"}`;
+  const step = (cls, k, v, dsc, goto) => el("button", { class: cls, type: "button", onclick: () => goTo(goto) },
+    el("span", { class: "k" }, k), el("span", { class: "v" }, String(v)), el("span", { class: "d" }, dsc));
+  document.getElementById("flow").replaceChildren(
+    step("a", "Email agent", c.inbox, "emails · quotes · payments", "inbox"),
+    step("a", "Receipt pipeline", c.receipts, "read · checked · matched", "receipts"),
+    step("h", "Review", c.receipts + c.inbox, "waiting for your click", c.receipts ? "receipts" : "inbox"),
+    step("a", "Committed", expenses.length, "expense rows, append-only", "expenses"),
+    step(behind ? "g" : "a", "Timelines", behind, behind ? "project(s) behind" : "nothing behind", "dashboard"));
+  const dec = [["receipts", "Receipts to confirm", c.receipts], ["inbox", "Emails, quotes and payments to review", c.inbox]]
+    .filter((x) => x[2]);
+  document.getElementById("decisions").replaceChildren(dec.length
+    ? el("ul", { class: "decisions" }, dec.map(([tab, label, n]) => el("li", {},
+        el("button", { type: "button", onclick: () => goTo(tab) }, el("span", {}, label), el("span", { class: "num" }, String(n))))))
+    : el("p", { class: "muted" }, "Nothing waiting. Upload a receipt or run the email agent."));
+  document.getElementById("recent").replaceChildren(logList(log));
+}
+
+// ---------- activity log ----------
+function logKind(action) {
+  const a = action.toLowerCase();
+  if (a.includes("discard") || a.includes("dismiss") || a.includes("chosen")) return "human";
+  if (a.includes("filed") || a.includes("recorded") || a.includes("quote") || a.includes("sent") || a.includes("saved")
+      || a.includes("closed")) return "commit";
+  return "code";
+}
+
+function logList(rows) {
+  if (!rows.length) return el("p", { class: "muted" }, "Nothing logged yet.");
+  const fmt = (x) => {
+    if (!x || typeof x !== "object") return String(x ?? "");
+    return [x.vendor || x.supplier, x.invoice_no, x.total != null ? money(x.total) : x.amount != null ? money(x.amount) : null,
+      x.project ? projectName(x.project) : x.project_id ? projectName(x.project_id) : null, x.to ? `to ${x.to}` : null,
+      x.where || null, x.approved_by || x.by || x.sent_by || x.decided_by ? `by ${x.approved_by || x.by || x.sent_by || x.decided_by}` : null]
+      .filter(Boolean).join(" · ") || (x.review_id || "");
+  };
+  return el("ul", { class: "log" }, rows.map((r) => el("li", {},
+    el("time", {}, r.created_at.replace("T", " ").slice(5, 16)),
+    el("span", { class: `tag ${logKind(r.action)}` }, r.action),
+    el("span", { class: "m" }, fmt(r.details)))));
+}
+
+// ---------- sheets ----------
+async function loadSheet(tab) {
+  if (tab === "expenses") {
+    const sel = document.getElementById("exp-filter");
+    const keep = sel.value;
+    sel.replaceChildren(el("option", { value: "" }, "All projects"),
+      ...state.projects.map((x) => el("option", { value: x.id }, x.name)));
+    sel.value = keep;
+    const rows = (await api("/api/ledger/Expenses")).filter((r) => !sel.value || r.project === sel.value)
+      .sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    const sum = (k) => rows.reduce((a, r) => a + (Number(r[k]) || 0) * (r.is_refund && k === "total" ? -1 : 1), 0);
+    document.getElementById("exp-table").replaceChildren(
+      el("thead", {}, el("tr", {}, ["Date", "Vendor", "Invoice", "Project", "Subtotal", "HST", "Total", "Status", "File"]
+        .map((h, i) => el("th", { class: i >= 4 && i <= 6 ? "num" : null }, h)))),
+      el("tbody", {}, rows.length ? rows.map((r) => el("tr", {},
+        el("td", { class: "mono" }, r.date || ""), el("td", {}, r.vendor || ""), el("td", { class: "mono" }, r.invoice_no || ""),
+        el("td", {}, projectName(r.project)), el("td", { class: "num" }, money(r.subtotal)), el("td", { class: "num" }, money(r.hst)),
+        el("td", { class: "num" }, el("b", {}, (r.is_refund ? "-" : "") + money(r.total))),
+        el("td", {}, el("span", { class: `pill ${r.payment_status || ""}` }, r.payment_status || "-")),
+        el("td", { class: "path" }, r.receipt_link ? el("a", { href: `/api/files/filed?path=${encodeURIComponent(r.receipt_link)}`, target: "_blank", rel: "noopener" }, r.receipt_link) : "-")))
+        : el("tr", {}, el("td", { colspan: 9, class: "muted" }, "No expense rows yet. Confirm a receipt to add one."))),
+      el("tfoot", {}, el("tr", {}, el("td", { colspan: 4 }, `${rows.length} rows`), el("td", { class: "num" }, money(sum("subtotal"))),
+        el("td", { class: "num" }, money(sum("hst"))), el("td", { class: "num" }, money(sum("total"))), el("td", { colspan: 2 }, ""))));
+  }
+  if (tab === "quotes") {
+    const rows = await api("/api/ledger/Quotes");
+    document.getElementById("quote-table").replaceChildren(
+      el("thead", {}, el("tr", {}, ["Supplier", "For", "Project", "Amount", "Total", "Valid until", "Status", "Closed by"]
+        .map((h, i) => el("th", { class: i === 3 || i === 4 ? "num" : null }, h)))),
+      el("tbody", {}, rows.length ? rows.map((r) => el("tr", {}, el("td", {}, r.supplier || ""), el("td", { class: "muted" }, r.description || ""),
+        el("td", {}, projectName(r.project)), el("td", { class: "num" }, money(r.amount)), el("td", { class: "num" }, el("b", {}, money(r.total))),
+        el("td", { class: "mono" }, r.valid_until || "-"), el("td", {}, el("span", { class: `pill ${r.status}` }, r.status || "-")),
+        el("td", { class: "mono" }, r.closed_by_invoice || "")))
+        : el("tr", {}, el("td", { colspan: 8, class: "muted" }, "No quotes saved yet."))));
+  }
+  if (tab === "payments") {
+    const rows = (await api("/api/ledger/Payments")).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    document.getElementById("pay-table").replaceChildren(
+      el("thead", {}, el("tr", {}, ["Date", "Project", "Method", "Note", "Amount"].map((h, i) => el("th", { class: i === 4 ? "num" : null }, h)))),
+      el("tbody", {}, rows.length ? rows.map((r) => el("tr", {}, el("td", { class: "mono" }, r.date || ""), el("td", {}, projectName(r.project)),
+        el("td", {}, r.method || ""), el("td", { class: "muted" }, r.note || ""), el("td", { class: "num" }, el("b", {}, money(r.amount)))))
+        : el("tr", {}, el("td", { colspan: 5, class: "muted" }, "No payments confirmed in the app yet."))));
+  }
 }
 
 async function loadLog() {
-  const rows = await api("/api/log?limit=200");
-  const fmt = (d) => typeof d === "object" && d ? Object.entries(d).map(([k, v]) => `${k}: ${v}`).join(" · ") : String(d ?? "");
-  document.getElementById("log-table").replaceChildren(
-    el("thead", {}, el("tr", {}, el("th", {}, "When"), el("th", {}, "Action"), el("th", {}, "Details"))),
-    el("tbody", {}, rows.length ? rows.map((r) => el("tr", {}, el("td", {}, r.created_at.replace("T", " ").slice(0, 19)),
-      el("td", {}, r.action), el("td", {}, fmt(r.details)))) : el("tr", {}, el("td", { colspan: 3 }, "Nothing logged yet."))));
+  document.getElementById("log-list").replaceChildren(logList(await api("/api/log?limit=200")));
 }
 
 async function refreshCounts() {
@@ -798,15 +912,25 @@ async function refreshCounts() {
     const c = document.getElementById(`count-${k}`);
     c.textContent = info.counts[k];
     c.classList.toggle("has", info.counts[k] > 0);
+    c.hidden = info.counts[k] === 0;
   }
   document.getElementById("demo-badge").hidden = !info.demo;
+}
+
+const TABS = ["dashboard", "receipts", "inbox", "upload", "expenses", "quotes", "payments", "activity"];
+
+function goTo(tab) {
+  if (tab === "upload") clearPaymentSource(true);
+  state.project = null;
+  if (location.hash) history.replaceState(null, "", location.pathname);
+  showTab(tab);
 }
 
 function route() {
   const h = decodeURIComponent(location.hash.slice(1));
   if (h.startsWith("project/")) { state.project = h.slice(8); showTab("dashboard"); return true; }
   state.project = null;
-  if (["receipts", "inbox", "upload", "dashboard", "activity"].includes(h)) { showTab(h); return true; }
+  if (TABS.includes(h)) { showTab(h); return true; }
   return false;
 }
 
@@ -816,6 +940,7 @@ async function refresh() {
     if (state.tab === "receipts" || state.tab === "inbox") await loadList(state.tab);
     if (state.tab === "dashboard") await (state.project ? loadProject(state.project) : loadDashboard());
     if (state.tab === "activity") await loadLog();
+    if (["expenses", "quotes", "payments"].includes(state.tab)) await loadSheet(state.tab);
     if (state.tab === "upload") fillPaymentProjects();
   } catch (e) { toast(e.message, true); }
 }
@@ -823,7 +948,8 @@ async function refresh() {
 function showTab(tab) {
   state.tab = tab;
   document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
-  document.querySelectorAll(".panel").forEach((p) => (p.hidden = p.id !== `tab-${tab}`));
+  document.querySelectorAll(".view").forEach((p) => (p.hidden = p.id !== `tab-${tab}`));
+  window.scrollTo(0, 0);
   refresh();
 }
 
@@ -942,12 +1068,27 @@ function setupUpload() {
 }
 
 // ---------- start ----------
-document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => {
-  if (b.dataset.tab === "upload") clearPaymentSource(true);
-  state.project = null;
-  if (location.hash) history.replaceState(null, "", location.pathname);
-  showTab(b.dataset.tab);
-}));
+document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => goTo(b.dataset.tab)));
+document.querySelectorAll("[data-goto]").forEach((b) => b.addEventListener("click", () => goTo(b.dataset.goto)));
+document.getElementById("exp-filter").addEventListener("change", () => loadSheet("expenses"));
+
+// light / dark (remembered per browser when storage is available)
+function applyTheme(theme) {
+  if (theme) document.documentElement.setAttribute("data-theme", theme);
+  const dark = theme ? theme === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
+  document.getElementById("theme-btn").textContent = dark ? "Light" : "Dark";
+}
+let savedTheme = null;
+try { savedTheme = localStorage.getItem("pt-theme"); } catch (_) { /* storage blocked */ }
+applyTheme(savedTheme);
+document.getElementById("theme-btn").addEventListener("click", () => {
+  const dark = document.documentElement.getAttribute("data-theme") === "dark" ||
+    (!document.documentElement.getAttribute("data-theme") && window.matchMedia("(prefers-color-scheme: dark)").matches);
+  const next = dark ? "light" : "dark";
+  applyTheme(next);
+  try { localStorage.setItem("pt-theme", next); } catch (_) { /* fine */ }
+  if (state.tab === "dashboard" && state.project) loadProject(state.project);
+});
 window.addEventListener("hashchange", route);
 document.querySelectorAll(".show-done").forEach((c) => c.addEventListener("change", () => {
   state.showDone[c.dataset.tab] = c.checked; refresh();
@@ -973,4 +1114,4 @@ document.getElementById("agent-btn").addEventListener("click", async () => {
   finally { btn.disabled = false; btn.textContent = "Run email agent"; }
 });
 setupUpload();
-if (!route()) refresh();
+if (!route()) showTab("dashboard");
