@@ -284,6 +284,8 @@ function quoteCard(item) {
       el("dt", {}, p.tax_name || "Tax"), el("dd", { class: "money" }, money(p.tax)),
       el("dt", {}, "Total"), el("dd", { class: "money" }, el("b", {}, money(p.total))),
       el("dt", {}, "Valid until"), el("dd", {}, `${p.valid_until || "no date"}  (checked on ${p.checked_on || "-"})`)),
+    p.source_path ? el("a", { class: "small", href: `/api/items/${encodeURIComponent(item.id)}/source`, target: "_blank", rel: "noopener" },
+      `Open the quote file (${p.source_file})`) : null,
     flagList(item.flags),
     el("div", { class: "project-row" }, el("label", { class: "field" }, "Project", select), suggestion(item.match)),
     pending ? el("div", { class: "btn-row" },
@@ -1071,6 +1073,47 @@ function setupUpload() {
 document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => goTo(b.dataset.tab)));
 document.querySelectorAll("[data-goto]").forEach((b) => b.addEventListener("click", () => goTo(b.dataset.goto)));
 document.getElementById("exp-filter").addEventListener("change", () => loadSheet("expenses"));
+
+// ---------- New project (Dashboard) and Add a quote (Quotes) ----------
+function toggleForm(formId, show) {
+  const f = document.getElementById(formId);
+  f.hidden = !show;
+  if (show) { const first = f.querySelector("input"); if (first) first.focus(); }
+  else f.reset();
+}
+document.getElementById("new-project-btn").addEventListener("click", () => toggleForm("new-project-form", true));
+document.getElementById("new-project-cancel").addEventListener("click", () => toggleForm("new-project-form", false));
+document.getElementById("new-project-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const data = Object.fromEntries(new FormData(e.target).entries());
+  try {
+    const p = await post("/api/projects", data);
+    toggleForm("new-project-form", false);
+    toast(`Project "${p.name}" added - add its timeline on its page`);
+    await refreshCounts();
+    location.hash = `project/${encodeURIComponent(p.id)}`;
+  } catch (err) { toast(err.message, true); }
+});
+
+document.getElementById("new-quote-btn").addEventListener("click", () => {
+  const sel = document.getElementById("quote-project");
+  sel.replaceChildren(el("option", { value: "" }, "- choose later on the card -"),
+    ...state.projects.map((x) => el("option", { value: x.id }, `${x.name} (${x.client})`)));
+  toggleForm("new-quote-form", true);
+});
+document.getElementById("new-quote-cancel").addEventListener("click", () => toggleForm("new-quote-form", false));
+document.getElementById("new-quote-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const fd = new FormData(e.target);
+  const file = fd.get("file");
+  if (!file || !file.name) fd.delete("file");
+  try {
+    await api("/api/quotes", { method: "POST", body: fd });
+    toggleForm("new-quote-form", false);
+    toast("Quote card created - confirm it in the Inbox");
+    goTo("inbox");
+  } catch (err) { toast(err.message, true); }
+});
 
 // light / dark (remembered per browser when storage is available)
 function applyTheme(theme) {

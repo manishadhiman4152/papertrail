@@ -105,8 +105,28 @@
         <div id="dash-all">
           <div class="head-row">
             <div><p class="eyebrow" id="dash-eyebrow">Dashboard</p><h1>Projects at a glance</h1></div>
-            <p class="note">Every figure is computed by plain code from the sheets. Pending = contract − received. Profit = received − spent.</p>
+            <div class="row">
+              <p class="note">Every figure is computed by plain code from the sheets. Pending = contract − received. Profit = received − spent.</p>
+              <button class="btn" type="button" id="new-project-btn">+ New project</button>
+            </div>
           </div>
+          <form id="new-project-form" class="panel" hidden>
+            <div class="panel-h"><h2>New project</h2><span class="muted small">Saved to project_registry.json, used by the whole system</span></div>
+            <div class="form three-cols">
+              <label class="field">Project name <input name="name" required maxlength="80" placeholder="e.g. Patel Kitchen Reno"></label>
+              <label class="field">Client name <input name="client" required maxlength="80" placeholder="e.g. Kishan Patel"></label>
+              <label class="field">Client email <input name="client_email" type="email" required maxlength="120" placeholder="client@example.com"></label>
+              <label class="field">Contract (CAD) <input name="contract" inputmode="decimal" placeholder="e.g. 45000.00"></label>
+              <label class="field">Already received (CAD) <input name="received" inputmode="decimal" placeholder="0.00"></label>
+              <label class="field">Short id (optional) <input name="id" maxlength="40" placeholder="made from the name"></label>
+              <label class="field wide">Words that identify this job in emails and receipts (comma separated)
+                <input name="aliases" maxlength="300" placeholder="e.g. patel, kitchen reno, 12 maple">
+              </label>
+            </div>
+            <p class="muted small">Replies are only ever sent to the client email, and amounts are only shared with it. Pick words only this job has, so receipts are matched to the right project.</p>
+            <div class="row"><button class="btn primary" type="submit">Add project</button>
+              <button class="btn ghost" type="button" id="new-project-cancel">Cancel</button></div>
+          </form>
           <div class="flow" id="flow"></div>
           <div class="kpis" id="tiles"></div>
           <section class="panel">
@@ -132,8 +152,28 @@
       <section id="tab-quotes" class="view" hidden>
         <div class="head-row">
           <div><p class="eyebrow">Sheet</p><h1>Quotes</h1></div>
-          <p class="note">Quotes are kept out of spent. An accepted quote closes when its invoice is filed.</p>
+          <div class="row">
+            <p class="note">Quotes are kept out of spent. An accepted quote closes when its invoice is filed.</p>
+            <button class="btn" type="button" id="new-quote-btn">+ Add a quote</button>
+          </div>
         </div>
+        <form id="new-quote-form" class="panel" hidden>
+          <div class="panel-h"><h2>Add a quote</h2><span class="muted small">For a quote by phone, on paper or as a PDF. Emailed quotes arrive by themselves.</span></div>
+          <div class="form three-cols">
+            <label class="field">Supplier <input name="supplier" required maxlength="120" placeholder="e.g. Ferguson Plumbing"></label>
+            <label class="field">Amount (as quoted) <input name="amount" required inputmode="decimal" placeholder="e.g. 3,900.00"></label>
+            <label class="field">Tax
+              <select name="tax"><option value="plus_tax">Plus HST</option><option value="included">HST included</option><option value="not_stated">Not stated</option></select>
+            </label>
+            <label class="field">Valid until <input name="valid_until" type="date"></label>
+            <label class="field">Project <select name="project_id" id="quote-project"></select></label>
+            <label class="field">Quote file (optional) <input name="file" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp"></label>
+            <label class="field wide">What it is for <input name="description" maxlength="200" placeholder="e.g. Plumbing rough-in, second unit"></label>
+          </div>
+          <p class="muted small">Code calculates the HST, the total and the days left. The quote becomes a card in the Inbox; it is saved only when you confirm it there.</p>
+          <div class="row"><button class="btn auto" type="submit">Create quote card</button>
+            <button class="btn ghost" type="button" id="new-quote-cancel">Cancel</button></div>
+        </form>
         <section class="panel"><div class="tbl-wrap"><table id="quote-table"></table></div></section>
       </section>
 

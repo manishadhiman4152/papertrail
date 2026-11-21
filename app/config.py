@@ -46,6 +46,10 @@ class Settings:
         return self.base / "Projects"
 
     @property
+    def registry_file(self) -> Path:     # the project list; demo runs and tests use their own copy
+        return self.base / "project_registry.json" if self.demo else ROOT / "project_registry.json"
+
+    @property
     def state_dir(self) -> Path:         # the app's own state: review queue + LangGraph checkpoints
         return self.base / "app_state"
 
@@ -63,6 +67,23 @@ class Settings:
         if mode is not None:
             self.mode = mode
         self.state_dir.mkdir(parents=True, exist_ok=True)
+        if demo and not self.registry_file.exists():
+            import shutil
+            shutil.copy2(ROOT / "project_registry.json", self.registry_file)
+        use_registry(self.registry_file)
+
+
+def use_registry(path: Path) -> None:
+    """Point Person 1's and Person 2's code at the project list this run uses (they read it from
+    the project folder by default)."""
+    import json as _json
+    try:
+        import project_matching
+        project_matching.ROOT = path.parent          # it reads ROOT / "project_registry.json"
+        import tools
+        tools.REGISTRY[:] = _json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        pass
 
 
 settings = Settings()

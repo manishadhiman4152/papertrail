@@ -388,3 +388,70 @@ def upgrade_state() -> int | None:
         moved = len(waiting)
     marker.write_text(STATE_VERSION)
     return moved
+
+
+# ---------------------------------------------------------------------------------------
+# Quotes typed in by hand (phone quote, paper or PDF quote)
+# ---------------------------------------------------------------------------------------
+
+def new_quote(fields: dict, file: tuple[str, bytes] | None = None) -> ReviewItem:
+    """A quote entered on the Quotes page becomes a quote card that must be confirmed, exactly like
+    one found in an email. Person 1's clean_quote() calculates the tax, total and expiry (code)."""
+    from datetime import datetime as _dt
+    from quotes import clean_quote
+
+    supplier = clean_text(fields.get("supplier"), 120).strip()
+    amount = clean_text(fields.get("amount"), 30).strip()
+    tax = fields.get("tax") or "plus_tax"
+    if tax not in ("plus_tax", "included", "not_stated"):
+        raise GuardrailError("Tax must be: plus HST, HST included, or not stated")
+    if len(supplier) < 2:
+        raise GuardrailError("Enter the supplier")
+    if not amount:
+        raise GuardrailError("Enter the quoted amount")
+    project_id = (fields.get("project_id") or "").strip()
+    if project_id and project_id not in ledger.project_ids():
+        raise GuardrailError(f"Unknown project '{project_id}'")
+    valid_until = (fields.get("valid_until") or "").strip()
+    if valid_until:
+        try:
+            date.fromisoformat(valid_until)
+        except ValueError:
+            raise GuardrailError("Valid until must be a date (YYYY-MM-DD)")
+    description = clean_text(fields.get("description"), 200).strip()
+    received = _dt.now().isoformat(timespec="minutes")
+
+    q = clean_quote(supplier, amount, amount, received, tax=tax, valid_until=valid_until,
+                    description=description)
+    if q.get("amount") is None:
+        raise GuardrailError(f"'{amount}' is not an amount")
+
+    qid = "quote-M" + uuid.uuid4().hex[:8].upper()
+    payload = {"email_id": "", "summary": f"Quote from {supplier}, entered by hand.", "email": {},
+               "agent_steps": [], "source_path": "", "source_file": ""}
+    for k in ("supplier", "description", "amount_as_written", "amount", "tax_rule", "tax_name", "tax",
+              "total", "valid_until", "status", "days_left", "checked_on"):
+        payload[k] = q.get(k)
+    if file:
+        name, content = file
+        safe = re.sub(r"[^A-Za-z0-9._-]", "_", Path(name or "quote").name)[:80] or "quote"
+        ext = Path(safe).suffix.lower()
+        if ext not in UPLOAD_TYPES:
+            raise GuardrailError(f"{name}: only PDF, JPG, PNG or WEBP files")
+        if len(content) > MAX_UPLOAD_BYTES:
+            raise GuardrailError(f"{name}: file is larger than 15 MB")
+        if ext == ".pdf" and not content.startswith(b"%PDF"):
+            raise GuardrailError(f"{name}: this is not a real PDF file")
+        folder = settings.uploads_dir / qid
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / safe).write_bytes(content)
+        payload["source_path"] = str(folder / safe)
+        payload["source_file"] = safe
+    item = ReviewItem(
+        id=qid, kind="quote", source="manual", title=f"Quote from {supplier}", payload=payload,
+        flags=[f for f in (q.get("flags") or []) if "does not appear in the email" not in f],
+        match=MatchSuggestion(project_id=project_id or None,
+                              reason="chosen when the quote was entered" if project_id else
+                              "no project chosen yet - pick one"))
+    with _lock:
+        return _add(item)

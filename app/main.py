@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import ledger, schedule, service
+from . import ledger, projects, schedule, service
 from .config import settings
 from .guardrails import ALLOWED_ACTIONS, GuardrailError
 
@@ -189,6 +189,33 @@ def payment(body: PaymentBody):
 
 
 # ---- dashboard and log -----------------------------------------------------------------
+
+class ProjectBody(BaseModel):
+    name: str
+    client: str
+    client_email: str
+    aliases: str = ""
+    contract: str = "0"
+    received: str = "0"
+    id: str = ""
+
+
+@app.post("/api/projects")
+def add_project(body: ProjectBody):
+    """New project from the Dashboard form: checked, then written to project_registry.json."""
+    return projects.add_project(body.model_dump())
+
+
+@app.post("/api/quotes")
+async def add_quote(supplier: str = Form(...), amount: str = Form(...), tax: str = Form("plus_tax"),
+                    valid_until: str = Form(""), description: str = Form(""), project_id: str = Form(""),
+                    file: UploadFile | None = File(None)):
+    """A quote typed in by hand becomes a quote card that waits for confirmation in the Inbox."""
+    f = (file.filename or "quote", await file.read()) if file and file.filename else None
+    item = service.new_quote({"supplier": supplier, "amount": amount, "tax": tax, "valid_until": valid_until,
+                              "description": description, "project_id": project_id}, f)
+    return item.model_dump(mode="json")
+
 
 @app.get("/api/dashboard")
 def dashboard():

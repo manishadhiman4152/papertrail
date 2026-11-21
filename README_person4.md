@@ -38,7 +38,7 @@ Click **Load new items** in the app whenever the agents have produced new output
 ```powershell
 python -m pytest
 ```
-81 tests, about 40 seconds, no API key needed.
+91 tests, about 45 seconds, no API key needed.
 
 If PowerShell refuses to activate the venv: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
 
@@ -51,11 +51,11 @@ automated steps, amber where a human decides**, red for guards, a light and a da
 
 | Page (left rail) | What you do there |
 |---|---|
-| **Dashboard** | Flow strip, money tiles, every project with its timeline status, "Needs your decision", recent activity. Click a project for its own page (timeline, pie charts, bills, receipts, quotes, payments). |
+| **Dashboard** | **+ New project** form (writes `project_registry.json` after checking it). Flow strip, money tiles, every project with its timeline status, "Needs your decision", recent activity. Click a project for its own page (timeline, pie charts, bills, receipts, quotes, payments). |
 | **Receipts** | One card per receipt/invoice: image, extracted fields, labelled checks, suggested project (memory first), "This invoice is for" a quote. **Confirm and file**, **Edit**, **Discard**. |
 | **Inbox** | **Run email agent**; suspicious emails (only Dismiss), "which project?", payments to confirm, quotes, client messages with reply drafts (**Send**, **Save as draft**, **Copy reply**, **Dismiss**). |
 | **Upload & payments** | Batch upload of receipt photos/PDFs; record a payment received (from an email card the email shows on the left). |
-| **Expenses / Quotes / Payments** | The sheet rows, read-only, with totals and links to the filed documents. |
+| **Expenses / Quotes / Payments** | The sheet rows, read-only, with totals and links to the filed documents. Quotes has **+ Add a quote** for quotes by phone, paper or PDF (becomes a quote card to confirm). |
 | **Activity log** | Every decision, from Person 3's action log. |
 
 ### Sending replies from the app

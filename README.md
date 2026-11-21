@@ -166,6 +166,15 @@ In demo mode the receipt *reading* is replaced by values typed from the sample P
   `python pdf_to_images.py`, `python run_pipeline.py`, then `python -m app.run` and **Load new items**.
 * Sending replies for real: `PAPERTRAIL_GMAIL_SEND=1` in `.env` (uses Person 1's Gmail setup).
 
+### Adding projects and quotes
+* **New project:** Dashboard -> **+ New project**. The form checks the fields (unique name and id, a real
+  client email, amounts, words that no other project uses) and writes `project_registry.json`; the email
+  agent, the receipt matching and the reply drafts use it at once. Then open the project and **Add timeline**.
+  (Demo mode writes to its own copy in `demo_run/`, so the team's file is never changed by a demo.)
+* **Quote by phone, on paper or as a PDF:** Quotes -> **+ Add a quote**. Code works out the HST, total and
+  days left; it becomes a quote card in the Inbox and is saved only when you confirm it.
+  Quotes that arrive by email need nothing: the email agent makes their cards.
+
 ### If it does not start or the buttons do nothing
 * **"Port 8000 is already in use"** – an older Paper Trail window is still running: press Ctrl+C there,
   or start with `--port 8001` and open http://127.0.0.1:8001.
@@ -176,7 +185,7 @@ In demo mode the receipt *reading* is replaced by values typed from the sample P
 
 ### Tests (no API key needed – the email graph is tested with a fake model)
 ```powershell
-python -m pytest            # 81 tests, about 40 seconds
+python -m pytest            # 91 tests, about 45 seconds
 python evaluate.py          # Person 1's comparison of rules / single / agent (needs the key)
 ```
 

@@ -53,7 +53,7 @@ class LedgerError(ValueError):
 # ---------------------------------------------------------------------------------------
 
 def load_registry() -> list[dict]:
-    return json.loads((ROOT / "project_registry.json").read_text(encoding="utf-8"))
+    return json.loads(settings.registry_file.read_text(encoding="utf-8"))
 
 
 def project_ids() -> set[str]:
