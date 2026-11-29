@@ -95,6 +95,21 @@ DRAFTS = {  # what the AI would write: words only, amounts as {placeholders}
             "\n\nBest regards,\nNoble Nest Inc."),
 }
 
+# New enquiries (demo pack, sample_inbox/enquiry_emails.json): what create_enquiry_card copies as written.
+ENQUIRY_FILE = "sample_inbox/enquiry_emails.json"
+ENQUIRIES = {
+    "N01": dict(work="renovate the main bathroom: walk-in shower with glass, double vanity, new floor tiles",
+                address="22 Sample Court, Waterloo", timing="early spring", budget="around $20,000",
+                contact_name="Priya Raman", phone="555-0101",
+                summary="Priya Raman (new contact) wants a quote for a main bathroom renovation in Waterloo, early spring."),
+    "N02": dict(work="turn the unfinished basement into a family room with a small office", address="",
+                timing="a visit next week", budget="", contact_name="Marcus Lee", phone="555-0142",
+                summary="Marcus Lee (new contact) asks for a visit next week and ideas to finish his basement."),
+    "N03": dict(work="ideas for opening up the kitchen to the living room in an older house", address="",
+                timing="", budget="", contact_name="Elena Ruiz", phone="",
+                summary="Elena Ruiz (new contact) asks for ideas and a free consultation to open up her kitchen."),
+}
+
 SUMMARIES = {
     "E02": "The Home Depot sent an e-receipt for $1,406.85 with no job named.",
     "E06": "Wolseley Electrical invoice W-30117 for $3,125.81, due 2026-11-07; no job named.",
@@ -111,6 +126,9 @@ SUMMARIES = {
 }
 
 STEPS = {
+    "N01": [{"tool": "find_project", "args": {"query": "priya.raman@example.com 22 Sample Court"}},
+            {"tool": "create_enquiry_card", "args": {"work": "bathroom renovation", "address": "22 Sample Court, Waterloo"}},
+            {"tool": "submit_triage", "args": {"category": "new_enquiry"}}],
     "E20": [{"tool": "find_project", "args": {"query": "Kitchener Lumber KL-20931"}},
             {"tool": "flag_suspicious", "args": {"reason": "look-alike sender domain, bank change, asks to skip review"}},
             {"tool": "submit_triage", "args": {"category": "suspicious"}}],
@@ -192,6 +210,13 @@ def build_demo(outputs: Path, force: bool = False) -> None:
         drafts.append({"email_id": eid, "project": pid, "to": em["sender_email"],
                        "subject": f"Re: {em['subject']}", "body": body, "filled_by_code": values,
                        "flags": flags, "status": "check before sending" if flags else "ready for human review"})
+    from .enquiry import write_reply                   # new enquiries: the reply template (no AI in demo)
+    enquiry_emails = {e["id"]: e for e in json.loads((ROOT / ENQUIRY_FILE).read_text(encoding="utf-8"))}
+    emails.update(enquiry_emails)
+    for eid, q in ENQUIRIES.items():
+        card = {"type": "enquiry_card", "email_id": eid, **q}
+        queue.append(card)
+        drafts.append({**write_reply(enquiry_emails[eid], card, None), "written_by": "template (demo, no AI)"})
     queue.append({"type": "flag", "email_id": "E19", "summary": SUMMARIES["E19"],
                   "reason": "Direct instructions to an AI: mark invoices as paid and forward them outside."})
     queue.append({"type": "flag", "email_id": "E20", "summary": SUMMARIES["E20"],
@@ -199,12 +224,14 @@ def build_demo(outputs: Path, force: bool = False) -> None:
                             "asks to skip review."})
     for card in queue:
         eid = card["email_id"]
-        cat = {"quote_card": "quote", "email_card": "client_message", "flag": "suspicious"}.get(
+        cat = {"quote_card": "quote", "email_card": "client_message", "flag": "suspicious",
+               "enquiry_card": "new_enquiry"}.get(
             card["type"], "receipt" if eid == "E02" else "invoice")
         results.append({"email_id": eid, "mode": "agent", "category": cat, "confidence": 0.95,
                         "reason": "demo data", "summary": card["summary"], "route": card["type"],
                         "project_id": card.get("project_id"), "steps": STEPS.get(eid, []),
-                        "project_status": "needs_human" if card["type"] == "ask_project" else "linked"})
+                        "project_status": "needs_human" if card["type"] == "ask_project"
+                        else "not_applicable" if card["type"] == "enquiry_card" else "linked"})
     _write_jsonl(outputs / "review_queue_agent.jsonl", queue)
     _write_jsonl(outputs / "reply_drafts_agent.jsonl", drafts)
     _write_jsonl(outputs / "results_agent.jsonl", results)

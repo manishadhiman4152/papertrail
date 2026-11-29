@@ -1,5 +1,5 @@
 """
-app/config.py - where the web app reads and writes its files (Person 4).
+app/config.py - where the web app reads and writes its files (Person 4, Manisha).
 
 Two ways to run:
   * real mode  - reads Person 1 and Person 2 output files in outputs/ and writes the ledger to

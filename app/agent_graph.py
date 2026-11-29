@@ -1,5 +1,5 @@
 """
-app/agent_graph.py - the whole flow for one email as ONE LangGraph graph (Person 4).
+app/agent_graph.py - the whole flow for one email as ONE LangGraph graph (Person 4, Manisha).
 
     START
       -> agent  <->  tools          Person 1's email agent: the model thinks, calls a tool, reads
@@ -142,6 +142,14 @@ def finish(state: EmailState) -> dict:
 def draft_replies(state: EmailState, config) -> dict:
     """Person 1: the AI writes the words, code checks them and fills the amounts."""
     r = state["result"]
+    if r["category"] == "new_enquiry":                 # a lead: a reply that offers a visit, never a price
+        from .enquiry import write_reply
+        card = next((a for a in r.get("actions") or [] if a.get("type") == "enquiry_card"), {})
+        try:
+            llm = _llm(config)
+        except Exception:
+            llm = None
+        return {"drafts": [write_reply(state["email"], card, llm)]}
     if r["category"] != "client_message" or r.get("project_status") != "linked":
         return {"drafts": []}
     from reply_drafts import check_and_fill, write_draft
@@ -201,7 +209,7 @@ def make_cards(state: EmailState) -> dict:
     r = state["result"]
     email = state["email"]
     queue = [{**a, "summary": a.get("summary") or r.get("summary")} for a in r.get("actions") or []
-             if a.get("type") in ("quote_card", "email_card", "flag", "ask_project")]
+             if a.get("type") in ("quote_card", "email_card", "enquiry_card", "flag", "ask_project")]
     emails = {email["id"]: email}
     cards = adapters.cards_from_person1(queue, state.get("drafts") or [], [r], emails)
     cards += [adapters.receipt_card(rec, emails, {}) for rec in state.get("receipt_records") or []]

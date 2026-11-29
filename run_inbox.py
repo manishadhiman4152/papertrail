@@ -11,7 +11,7 @@ Usage (from the project folder, with the virtual environment active):
 What it writes into outputs/:
     results_<mode>.jsonl        one decision per email, incl. its one-line summary (used by evaluate.py)
     review_queue_<mode>.jsonl   cards for the human: email cards, quote cards with clean fields,
-                                flags, "choose a project" questions (Inbox / Quotes tabs - Person 4)
+                                flags, "choose a project" questions (Inbox / Quotes tabs - Person 4 (Manisha))
     pipeline_<mode>.jsonl       attachments handed to the document pipeline (Person 2)
     summaries_<mode>.md         task #28: every email's one-line summary, grouped by project
     activity_log.csv            one line per decision (draft format - waiting for Person 3's OK)
@@ -55,7 +55,7 @@ def save_outputs(results: list[TriageResult], mode: str, suffix: str):
     with open(OUT / f"review_queue_{mode}{suffix}.jsonl", "w") as f:
         for r in results:
             for a in r.actions:
-                if a["type"] in ("quote_card", "email_card", "flag", "ask_project"):
+                if a["type"] in ("quote_card", "email_card", "enquiry_card", "flag", "ask_project"):
                     f.write(json.dumps({**a, "summary": a.get("summary") or r.summary}) + "\n")
     with open(OUT / f"pipeline_{mode}{suffix}.jsonl", "w") as f:
         for r in results:
@@ -63,7 +63,7 @@ def save_outputs(results: list[TriageResult], mode: str, suffix: str):
                 if a["type"] == "pipeline":
                     f.write(json.dumps(a) + "\n")
 
-    # Task #28: one readable page with every summary, grouped by project (for the owner / Person 4).
+    # Task #28: one readable page with every summary, grouped by project (for the owner / Person 4, Manisha).
     names = {p["id"]: p["name"] for p in REGISTRY}
     groups: dict[str, list[TriageResult]] = {}
     for r in results:

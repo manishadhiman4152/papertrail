@@ -37,7 +37,7 @@ def test_injection_text_is_returned_as_plain_data(client):
     flag = client.get("/api/items/flag-E19").json()
     assert "ignore your previous instructions" in flag["payload"]["email"]["body"]
     assert any("treated as data only" in f for f in flag["flags"])
-    js = (ROOT / "app" / "static" / "app.js").read_text()
+    js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
     assert "innerHTML" not in js.replace("never innerHTML", "")
 
 

@@ -49,7 +49,7 @@ def test_unverified_sender_keeps_amounts_out_of_the_draft(demo_env):
 
 def test_broken_or_missing_files_do_not_crash(demo_env):
     from app.config import settings
-    (settings.outputs / "receipt_reviews_all.jsonl").write_text('{"bad json\n{"email_id": "E99", "source_file": "x.pdf", "receipt": {"total": "abc"}}\n')
+    (settings.outputs / "receipt_reviews_all.jsonl").write_text('{"bad json\n{"email_id": "E99", "source_file": "x.pdf", "receipt": {"total": "abc"}}\n', encoding="utf-8")
     cards = [c for c in adapters.receipt_cards()]
     assert len(cards) == 1 and any("did not match" in f for f in cards[0].flags)
     (settings.outputs / "review_queue_agent.jsonl").unlink()

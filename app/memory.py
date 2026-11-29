@@ -1,5 +1,5 @@
 """
-app/memory.py - long-term memory for project matching: learn from what humans decided (Person 4).
+app/memory.py - long-term memory for project matching: learn from what humans decided (Person 4, Manisha).
 
 Every receipt a human files is a decision "this supplier -> this project", and when the human
 changed the suggested project it is also a correction (app_state/project_corrections.jsonl).

@@ -20,7 +20,7 @@ If you already have `outputs/page_images/manifest.jsonl` and the images it
 references, start with `python run_pipeline.py`. To process just one example,
 use `python run_pipeline.py --only E03`.
 
-## For Person 4: review screen
+## For Person 4 (Manisha): review screen
 
 Load `outputs/receipt_reviews_all.jsonl`. It contains one JSON record per line.
 Use `receipt` for the extracted fields, `project_match` for the suggested project,

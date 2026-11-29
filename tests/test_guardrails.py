@@ -12,8 +12,9 @@ from receipt_schema import Receipt
 OUTBOUND = ("send", "forward", "delete", "pay", "transfer")
 
 
-def test_only_outbound_action_is_replying_to_a_client_message():
-    assert OUTBOUND_ACTIONS == {("email", "send_reply")}
+def test_only_outbound_action_is_replying_to_the_sender():
+    # a reply to a client message or to a new enquiry - nothing else ever leaves the company
+    assert OUTBOUND_ACTIONS == {("email", "send_reply"), ("enquiry", "send_reply")}
     for kind, names in ALLOWED_ACTIONS.items():
         for name in names:
             if (kind, name) not in OUTBOUND_ACTIONS:

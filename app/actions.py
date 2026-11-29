@@ -1,5 +1,5 @@
 """
-app/actions.py - what each button does (Person 4).
+app/actions.py - what each button does (Person 4, Manisha).
 
 EXECUTORS is the complete list of things a human click can cause. It is the tool allowlist for
 anything that writes. The only outbound entry is send_reply (a reply to the person who wrote);
@@ -170,6 +170,9 @@ EXECUTORS = {
     ("email", "save_draft"): save_draft,
     ("email", "send_reply"): send_reply,
     ("email", "dismiss"): discard,
+    ("enquiry", "save_draft"): save_draft,
+    ("enquiry", "send_reply"): send_reply,
+    ("enquiry", "dismiss"): discard,
     ("flag", "dismiss"): discard,
     ("ask_project", "assign"): assign_project,
     ("ask_project", "dismiss"): discard,
@@ -178,7 +181,8 @@ EXECUTORS = {
 }
 
 COMMITTING = {("receipt", "confirm"), ("quote", "save"), ("quote", "accept"),
-              ("email", "save_draft"), ("email", "send_reply"), ("ask_project", "assign"),
+              ("email", "save_draft"), ("email", "send_reply"), ("enquiry", "save_draft"),
+              ("enquiry", "send_reply"), ("ask_project", "assign"),
               ("payment", "confirm")}
 
 

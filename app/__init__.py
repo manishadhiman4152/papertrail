@@ -1,1 +1,1 @@
-"""PaperTrail ERP web app (Person 4)."""
+"""PaperTrail ERP web app (Person 4, Manisha)."""

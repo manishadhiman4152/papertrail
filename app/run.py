@@ -10,11 +10,24 @@ Then open http://127.0.0.1:8000 in your browser.
 """
 
 import argparse
+import asyncio
+import logging
 import shutil
 
 import uvicorn
 
 from .config import DEMO_BASE, ROOT, settings
+
+
+class _QuietShutdown(logging.Filter):
+    """Hide the traceback uvicorn prints when Ctrl+C cancels a request the browser still had open.
+    Any other error is still shown."""
+
+    def filter(self, record):
+        exc = record.exc_info[1] if record.exc_info else None
+        if isinstance(exc, (asyncio.CancelledError, KeyboardInterrupt)):
+            return False
+        return "graceful shutdown exceeded" not in record.getMessage()
 
 
 def main():
@@ -50,7 +63,16 @@ def main():
     print(f"Open http://127.0.0.1:{args.port}  (Ctrl+C to stop)")
 
     from .main import app
-    uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
+    # lifespan="off": the app has no startup/shutdown hooks, and leaving it on prints a
+    # CancelledError traceback on Ctrl+C. The short graceful timeout stops the server
+    # promptly even if a browser tab still has a connection open.
+    logging.getLogger("uvicorn.error").addFilter(_QuietShutdown())
+    try:
+        uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning",
+                    lifespan="off", timeout_graceful_shutdown=2)
+    except KeyboardInterrupt:
+        pass
+    print("Paper Trail stopped.")
 
 
 if __name__ == "__main__":

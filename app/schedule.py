@@ -1,5 +1,5 @@
 """
-app/schedule.py - project timelines: start date, promised finish, milestones (Person 4).
+app/schedule.py - project timelines: start date, promised finish, milestones (Person 4, Manisha).
 
 The owner enters these on the project page (Edit schedule). They are stored in
 project_schedules.json next to the ledger. No AI: the progress and forecast below are plain maths.

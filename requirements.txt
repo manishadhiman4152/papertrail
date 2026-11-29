@@ -9,7 +9,7 @@ google-auth-httplib2>=0.2
 pymupdf>=1.24,<2
 # Person 3 ledger (ERP_Data.xlsx)
 openpyxl>=3.1
-# Person 4: web app, orchestration, tests
+# Person 4 (Manisha): web app, orchestration, tests
 fastapi>=0.110
 uvicorn>=0.29
 python-multipart>=0.0.9

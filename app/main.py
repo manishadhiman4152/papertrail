@@ -1,5 +1,5 @@
 """
-app/main.py - the PaperTrail ERP web app (FastAPI backend, Person 4).
+app/main.py - the PaperTrail ERP web app (FastAPI backend, Person 4, Manisha).
 
 Run it with:   python -m app.run            (real outputs/ from Person 1 and 2)
                python -m app.run --demo     (fictional demo data, nothing real touched)
@@ -26,19 +26,45 @@ STATIC = Path(__file__).parent / "static"
 app = FastAPI(title="PaperTrail ERP", docs_url="/api/docs", redoc_url=None)
 
 
-@app.middleware("http")
-async def security_headers(request: Request, call_next):
-    response = await call_next(request)
-    # Untrusted email text can never run as code in the page: no inline scripts, no outside sources.
-    response.headers["Content-Security-Policy"] = (
-        "default-src 'self'; img-src 'self' data:; style-src 'self' https://fonts.googleapis.com; "
-        "font-src https://fonts.gstatic.com; script-src 'self'; "
-        "object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    if request.url.path == "/" or request.url.path.startswith("/static/"):
-        response.headers["Cache-Control"] = "no-cache"      # never mix an old app.js with a new page
-    response.headers["Referrer-Policy"] = "no-referrer"
-    return response
+CSP = ("default-src 'self'; img-src 'self' data:; style-src 'self' https://fonts.googleapis.com; "
+       "font-src https://fonts.gstatic.com; script-src 'self'; "
+       "object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+
+
+class SecurityHeaders:
+    """Adds the safety headers to every response.
+
+    Untrusted email text can never run as code in the page: no inline scripts, no outside sources.
+    Written as plain ASGI middleware (not @app.middleware) so that stopping the server with Ctrl+C
+    while the browser still has a request open closes quietly instead of printing a traceback.
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        path = scope.get("path", "")
+
+        async def send_with_headers(message):
+            if message["type"] == "http.response.start":
+                headers = [(k, v) for k, v in message.get("headers", [])
+                           if k.lower() not in (b"content-security-policy", b"x-content-type-options",
+                                                b"referrer-policy", b"cache-control")
+                           or (k.lower() == b"cache-control" and not (path == "/" or path.startswith("/static/")))]
+                headers += [(b"content-security-policy", CSP.encode()),
+                            (b"x-content-type-options", b"nosniff"),
+                            (b"referrer-policy", b"no-referrer")]
+                if path == "/" or path.startswith("/static/"):
+                    headers.append((b"cache-control", b"no-cache"))   # never mix an old app.js with a new page
+                message = {**message, "headers": headers}
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+
+
+app.add_middleware(SecurityHeaders)
 
 
 @app.exception_handler(GuardrailError)
@@ -58,7 +84,7 @@ app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 # ---- review queue ----------------------------------------------------------------------
 
-TABS = {"receipts": {"receipt"}, "inbox": {"email", "quote", "flag", "ask_project", "payment"}}
+TABS = {"receipts": {"receipt"}, "inbox": {"email", "enquiry", "quote", "flag", "ask_project", "payment"}}
 
 
 @app.get("/api/info")
@@ -82,6 +108,23 @@ class AgentRunBody(BaseModel):
 def agent_run(body: AgentRunBody):
     """Run the email agent as one LangGraph graph per email, up to the human-review pauses."""
     return service.run_agent(body.source, body.email_ids, min(max(body.limit, 1), 50))
+
+
+@app.post("/api/agent/start")
+def agent_start(body: AgentRunBody):
+    """Start the email agent in the background; the page polls /api/agent/progress."""
+    return service.start_agent_run(body.source, body.email_ids, min(max(body.limit, 1), 50))
+
+
+@app.get("/api/agent/progress")
+def agent_progress():
+    return service.agent_progress()
+
+
+@app.post("/api/agent/stop")
+def agent_stop():
+    """Stop after the email the agent is reading now (that one is finished, not cut off)."""
+    return service.stop_agent_run()
 
 
 @app.get("/api/agent/trace/{email_id}")
@@ -278,3 +321,65 @@ def ledger_rows(sheet: str):
     if sheet not in ledger.SHEETS:
         raise HTTPException(404, "unknown sheet")
     return ledger.read_rows(sheet)
+
+
+# ---- Read a quote file to fill the Add a quote form (nothing is saved) -------------------------
+
+@app.post("/api/quotes/read")
+async def read_quote_file(file: UploadFile = File(...)):
+    """Suggest the Add a quote fields from a quote PDF or photo. Nothing is saved: the human checks
+    the form, and the quote is still a card that must be confirmed."""
+    import tempfile
+    from . import quote_reader
+    name = Path(file.filename or "quote").name
+    if Path(name).suffix.lower() not in (".pdf", ".jpg", ".jpeg", ".png", ".webp"):
+        raise HTTPException(400, "Choose a PDF or a photo (jpg, png, webp)")
+    data = await file.read()
+    if not data or len(data) > 15 * 1024 * 1024:
+        raise HTTPException(400, "The file is empty or larger than 15 MB")
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / ("quote" + Path(name).suffix.lower())
+        path.write_bytes(data)
+        return quote_reader.read_quote(path, Path(tmp))
+
+
+# ---- Ask the documents (RAG, read-only) ---------------------------------------------------
+
+class AskBody(BaseModel):
+    question: str
+    project_id: str | None = None          # None = all projects
+    mode: str = "auto"                     # auto | keyword | embeddings | hybrid
+
+
+@app.post("/api/ask")
+def ask_documents(body: AskBody):
+    """Answer a question from contracts, emails and filed documents, with citations.
+    Read-only: nothing is filed, changed or sent."""
+    from . import rag
+    try:
+        result = rag.ask(body.question, body.project_id or None, body.mode)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    ledger.log("document_question", {"project": body.project_id or "all", "question": result["question"],
+                                     "found": result["found"], "answered_by": result["answered_by"],
+                                     "search": result["search"],
+                                     "sources": [c["title"] for c in result["citations"] if c["cited"]]})
+    return result
+
+
+@app.get("/api/ask/status")
+def ask_status():
+    from . import rag
+    return rag.status()
+
+
+@app.get("/api/ask/source/{chunk_id}")
+def ask_source(chunk_id: str):
+    """The original file behind a citation (only files inside the indexed folders)."""
+    from . import rag
+    p = rag.source_file(chunk_id)
+    if p is None:
+        raise HTTPException(404, "no file for this source")
+    media = {".pdf": "application/pdf", ".md": "text/plain; charset=utf-8",
+             ".txt": "text/plain; charset=utf-8"}.get(p.suffix.lower(), "application/octet-stream")
+    return FileResponse(p, media_type=media, content_disposition_type="inline")

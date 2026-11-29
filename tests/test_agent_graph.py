@@ -8,7 +8,7 @@ from app.config import ROOT
 from app.guardrails import GuardrailError
 from tests.fake_llm import FakeLLM
 
-EMAILS = {e["id"]: e for e in json.loads((ROOT / "sample_inbox" / "emails.json").read_text())}
+EMAILS = {e["id"]: e for e in json.loads((ROOT / "sample_inbox" / "emails.json").read_text(encoding="utf-8"))}
 
 
 def subj(eid):
@@ -144,3 +144,72 @@ def test_graph_drawing_has_the_agent_loop_and_the_review_pause():
     m = agent_graph.mermaid()
     for part in ("agent", "tools", "finish", "make_cards", "human_review", "commit"):
         assert part in m
+
+
+# ---- the agent in the background: progress, stop, one run at a time ----------------------
+
+def _wait(service, seconds=30):
+    import time
+    end = time.time() + seconds
+    while time.time() < end:
+        p = service.agent_progress()
+        if not p.get("running"):
+            return p
+        time.sleep(0.05)
+    raise AssertionError("agent run did not finish")
+
+
+def test_background_run_reports_progress_and_makes_cards(fake):
+    from app import service
+    events = []
+    out = service.run_agent("sample", ["E01", "E13"], progress=lambda e, i: events.append((e, i["email_id"])))
+    assert out["processed"] == ["E01", "E13"] and out["total"] == 2
+    assert events == [("start", "E01"), ("done", "E01"), ("start", "E13"), ("done", "E13")]
+
+
+def test_start_returns_at_once_and_progress_ends_with_the_result(fake):
+    from fastapi.testclient import TestClient
+    from app import service
+    from app.main import app
+    c = TestClient(app)
+    first = c.post("/api/agent/start", json={"source": "sample", "email_ids": ["E01"]}).json()
+    assert first["running"] is True and first["source"] == "sample"
+    p = _wait(service)
+    assert p["processed"] == ["E01"] and p["cards"] >= 1 and p["error"] is None
+    assert c.get("/api/agent/progress").json()["running"] is False
+    assert any(i["source"] == "email:E01" for i in c.get("/api/items?tab=receipts").json())
+
+
+def test_stop_finishes_the_current_email_then_stops(fake):
+    from app import service
+    stop_after_first = {"n": 0}
+
+    def should_stop():
+        stop_after_first["n"] += 1
+        return stop_after_first["n"] > 1           # allow the first email, then "Stop" was pressed
+    out = service.run_agent("sample", ["E01", "E13"], should_stop=should_stop)
+    assert out["processed"] == ["E01"] and out["stopped"] is True
+
+
+def test_only_one_run_at_a_time(fake, monkeypatch):
+    import threading
+    from app import service
+    from app.guardrails import GuardrailError
+    gate = threading.Event()
+    real = service.run_agent
+    monkeypatch.setattr(service, "run_agent", lambda *a, **k: (gate.wait(5), real(*a, **k))[1])
+    service.start_agent_run("sample", ["E01"])
+    with pytest.raises(GuardrailError):
+        service.start_agent_run("sample", ["E13"])
+    gate.set()
+    assert _wait(service)["processed"] == ["E01"]
+
+
+def test_ai_calls_have_a_time_limit(monkeypatch):
+    import triage
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-not-real")
+    monkeypatch.delenv("OPENAI_ENDPOINT", raising=False)
+    monkeypatch.setattr(triage, "setting", lambda name: {"OPENAI_API_KEY": "sk-test-not-real"}.get(name, ""),
+                        raising=False)
+    client, _ = triage.get_client_and_model()
+    assert client.timeout == 90 and client.max_retries == 1

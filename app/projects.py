@@ -1,5 +1,5 @@
 """
-app/projects.py - add a project from the web app (Person 4).
+app/projects.py - add a project from the web app (Person 4, Manisha).
 
 The form checks every field, then writes project_registry.json (the file the whole team's code
 reads) and refreshes the project list that Person 1's email agent, Person 2's matching and the reply

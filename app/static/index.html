@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
-  <link rel="stylesheet" href="/static/style.css?v=3">
+  <link rel="stylesheet" href="/static/style.css?v=9">
 </head>
 <body>
   <!-- Layout: header bar + left rail + one work column. Teal = automated step, amber = a human decides. -->
@@ -34,6 +34,7 @@
       <button class="tab" data-tab="quotes"><span>Quotes</span></button>
       <button class="tab" data-tab="payments"><span>Payments</span></button>
       <div class="grp">Tools</div>
+      <button class="tab" data-tab="ask"><span>Ask documents</span></button>
       <button class="tab" data-tab="activity"><span>Activity log</span></button>
     </nav>
 
@@ -56,12 +57,15 @@
             <select id="agent-source" class="btn" title="Which inbox the email agent reads">
               <option value="sample">Sample inbox</option>
               <option value="unseen">Unseen test emails</option>
+              <option value="enquiries">New enquiries (demo pack)</option>
               <option value="gmail">Gmail (after gmail_intake.py)</option>
             </select>
             <button id="agent-btn" class="btn auto" title="Runs the email agent as one LangGraph graph per new email, up to the human-review pause">Run email agent</button>
+            <button id="agent-stop" class="btn" hidden title="Finish the email the agent is reading now, then stop">Stop after this email</button>
             <label class="toggle"><input type="checkbox" class="show-done" data-tab="inbox"> Show completed</label>
           </div>
         </div>
+        <p id="agent-status" class="agent-status" hidden aria-live="polite"></p>
         <div class="queue" id="list-inbox"></div>
       </section>
 
@@ -167,10 +171,11 @@
             </label>
             <label class="field">Valid until <input name="valid_until" type="date"></label>
             <label class="field">Project <select name="project_id" id="quote-project"></select></label>
-            <label class="field">Quote file (optional) <input name="file" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp"></label>
+            <label class="field">Quote file (optional) <input name="file" id="quote-file" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp"></label>
             <label class="field wide">What it is for <input name="description" maxlength="200" placeholder="e.g. Plumbing rough-in, second unit"></label>
           </div>
-          <p class="muted small">Code calculates the HST, the total and the days left. The quote becomes a card in the Inbox; it is saved only when you confirm it there.</p>
+          <div id="quote-read" class="quote-read" hidden aria-live="polite"></div>
+          <p class="muted small">Choose the quote file first and the form is filled from it - check every field. Code calculates the HST, the total and the days left. The quote becomes a card in the Inbox; it is saved only when you confirm it there.</p>
           <div class="row"><button class="btn auto" type="submit">Create quote card</button>
             <button class="btn ghost" type="button" id="new-quote-cancel">Cancel</button></div>
         </form>
@@ -185,6 +190,14 @@
         <section class="panel"><div class="tbl-wrap"><table id="pay-table"></table></div></section>
       </section>
 
+      <section id="tab-ask" class="view" hidden>
+        <div class="head-row">
+          <div><p class="eyebrow">RAG · read-only · every answer cites its sources</p><h1>Ask the documents</h1></div>
+          <p class="muted small" id="ask-status"></p>
+        </div>
+        <section class="panel" id="ask-box"></section>
+      </section>
+
       <section id="tab-activity" class="view" hidden>
         <div class="head-row">
           <div><p class="eyebrow">Append-only · every decision logged</p><h1>Activity log</h1></div>
@@ -195,6 +208,6 @@
   </div>
 
   <div id="toasts" aria-live="polite"></div>
-  <script src="/static/app.js?v=3"></script>
+  <script src="/static/app.js?v=14"></script>
 </body>
 </html>

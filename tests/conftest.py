@@ -23,3 +23,17 @@ def queue(demo_env):
     from app import service
     service.sync()
     return service
+
+
+@pytest.fixture(autouse=True)
+def rag_offline(monkeypatch):
+    """The document search never calls the real AI or embeddings in tests (even if .env has a key)."""
+    monkeypatch.setenv("PAPERTRAIL_RAG_OFFLINE", "1")
+    from app import rag
+    rag.LLM_OVERRIDE = None
+    rag.EMBED_OVERRIDE = None
+    rag.reset()
+    yield
+    rag.LLM_OVERRIDE = None
+    rag.EMBED_OVERRIDE = None
+    rag.reset()

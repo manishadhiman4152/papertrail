@@ -1,5 +1,5 @@
 """
-app/graph.py - LangGraph orchestration with a human-in-the-loop pause (Person 4).
+app/graph.py - LangGraph orchestration with a human-in-the-loop pause (Person 4, Manisha).
 
 The REVIEW SUBGRAPH runs for every card:
 

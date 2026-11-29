@@ -220,4 +220,4 @@ python reply_drafts.py --remove-gmail-drafts        # remove ONLY our drafts (ne
 - **Never sent:** there is no send function. `--to-gmail` uses its own permission (gmail.compose, saved in
   `token_drafts.json`, secret) only to create drafts; the owner opens Gmail and clicks Send himself.
 - Only client messages linked to a project get a draft: no suppliers, no suspicious emails.
-- Output: `outputs/reply_drafts_<mode>.md` (readable) and `.jsonl` (for Person 4's app).
+- Output: `outputs/reply_drafts_<mode>.md` (readable) and `.jsonl` (for Manisha's app, Person 4).

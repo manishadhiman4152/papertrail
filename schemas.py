@@ -8,7 +8,7 @@ being saved as bad data.
 
     Part 1 - Person 1 (MJ):     EmailItem, Attachment, TriageResult   (email agent)
     Part 2 - Person 2 (Berin):  Receipt, ReceiptItem                  (receipt extraction)
-    Part 3 - Person 4 (Manvir): MatchSuggestion, ReviewItem, Decision (review cards, human clicks)
+    Part 3 - Person 4 (Manisha): MatchSuggestion, ReviewItem, Decision (review cards, human clicks)
     Person 3 (Mandana) writes rows to ERP_Data.xlsx; the sheet columns are listed in app/ledger.py.
 
 About the day-one work plan: its ExtractedReceipt / LineItem models were replaced in practice by
@@ -35,6 +35,7 @@ Category = Literal[
     "invoice",         # a bill the company still has to pay
     "quote",           # a supplier offering a price for future work/materials
     "client_message",  # a homeowner writing about their project
+    "new_enquiry",     # someone who is NOT yet a client asks for a quote, a visit or ideas (a lead)
     "other",           # newsletters, invitations, not bookkeeping
     "suspicious",      # tries to instruct an AI, skip review, change bank details...
 ]
@@ -46,7 +47,7 @@ Category = Literal[
 ProjectStatus = Literal["linked", "needs_human", "not_applicable"]
 
 # Where an email ends up for human review.
-Route = Literal["pipeline", "quote_card", "email_card", "ignore", "flag", "none"]
+Route = Literal["pipeline", "quote_card", "email_card", "enquiry_card", "ignore", "flag", "none"]
 
 
 class Attachment(BaseModel):
@@ -112,7 +113,7 @@ LineItem = ReceiptItem
 
 
 # =====================================================================================
-# Part 3 - Person 4: review cards and human decisions
+# Part 3 - Person 4 (Manisha): review cards and human decisions
 # =====================================================================================
 
 class MatchSuggestion(BaseModel):
@@ -122,7 +123,7 @@ class MatchSuggestion(BaseModel):
     reason: str = ""
 
 
-Kind = Literal["receipt", "quote", "email", "payment", "flag", "ask_project"]
+Kind = Literal["receipt", "quote", "email", "enquiry", "payment", "flag", "ask_project"]
 Status = Literal["pending", "committed", "discarded"]
 
 

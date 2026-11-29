@@ -69,7 +69,7 @@ def test_paused_cards_survive_a_restart(queue):
 def test_ask_project_choice_flows_to_the_receipt_card(queue, demo_env):
     queue.decide("ask-E02", {"action": "assign", "project_id": "harper-deck"})
     assert queue.get_item("receipt-E02-HD-7032-117730-pdf").match.project_id == "harper-deck"
-    assert "harper-deck" in (demo_env / "outputs" / "human_decisions.jsonl").read_text()
+    assert "harper-deck" in (demo_env / "outputs" / "human_decisions.jsonl").read_text(encoding="utf-8")
 
 
 def test_quotes_are_never_spent_and_summary_uses_person3_formulas(queue):

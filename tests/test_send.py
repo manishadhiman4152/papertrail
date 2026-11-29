@@ -12,7 +12,7 @@ SEND = {"action": "send_reply", "confirm_send": True}
 
 def sent_records(demo_env):
     path = demo_env / "app_state" / "sent_replies.jsonl"
-    return [json.loads(l) for l in path.read_text().splitlines()] if path.exists() else []
+    return [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
 
 
 def test_send_needs_the_second_click(queue, demo_env):
@@ -119,7 +119,7 @@ def test_flag_cards_can_never_send(queue):
 
 def test_reply_threads_under_the_original_gmail_message(demo_env):
     from app import gmail_client
-    (settings.outputs / "gmail_seen_agent.json").write_text(json.dumps({"18f2abc": "G-18f2abc0"}))
+    (settings.outputs / "gmail_seen_agent.json").write_text(json.dumps({"18f2abc": "G-18f2abc0"}), encoding="utf-8")
     assert gmail_client.gmail_id_for("G-18f2abc0") == "18f2abc"
     assert gmail_client.gmail_id_for("E13") is None
 

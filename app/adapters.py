@@ -1,5 +1,5 @@
 """
-app/adapters.py - turn Person 1 and Person 2 output files into review cards (Person 4).
+app/adapters.py - turn Person 1 and Person 2 output files into review cards (Person 4, Manisha).
 
 Person 1 (MJ) writes, in outputs/:
     review_queue_<mode><suffix>.jsonl   email_card / quote_card / flag / ask_project
@@ -50,9 +50,10 @@ def _slug(text: str) -> str:
 # ---------------------------------------------------------------------------------------
 
 def load_emails() -> dict[str, dict]:
-    """All emails the agent may have seen: sample, unseen and the Gmail copy, by id."""
+    """All emails the agent may have seen: sample, unseen, the enquiry demo pack and the Gmail copy, by id."""
     emails = {}
     files = [ROOT / "sample_inbox" / "emails.json", ROOT / "sample_inbox" / "unseen_emails.json",
+             ROOT / "sample_inbox" / "enquiry_emails.json",
              settings.outputs / "gmail_inbox.json", ROOT / "outputs" / "gmail_inbox.json"]
     for f in files:
         if f.exists():
@@ -95,10 +96,11 @@ def load_manifest() -> dict[tuple[str, str], list[str]]:
 def rel(path: Path | None) -> str:
     if not path:
         return ""
+    # always with "/" - also on Windows - so paths look the same everywhere and still open on Windows
     try:
-        return str(Path(path).resolve().relative_to(ROOT)).replace("\\", "/")
+        return Path(path).resolve().relative_to(ROOT).as_posix()
     except ValueError:
-        return str(path)
+        return Path(path).as_posix()
 
 
 # ---------------------------------------------------------------------------------------
@@ -245,6 +247,24 @@ def cards_from_person1(queue: list[dict], draft_rows: list[dict], result_rows: l
                 payload={**common, "draft": draft},
                 flags=(draft or {}).get("flags", []),
                 match=MatchSuggestion(project_id=pid, reason="suggested by the email agent") if pid else None))
+
+        elif ctype == "enquiry_card":
+            d = drafts.get(eid)
+            draft = None
+            if d:
+                draft = {"to": clean_text(d.get("to"), 200), "subject": clean_text(d.get("subject"), 300),
+                         "body": clean_text(d.get("body"), 10000), "status": d.get("status", ""),
+                         "flags": [clean_text(f, 300) for f in d.get("flags") or []],
+                         "written_by": clean_text(d.get("written_by"), 80), "filled_by_code": {}}
+            enquiry = {k: clean_text(card.get(k), 300) for k in
+                       ("work", "address", "timing", "budget", "contact_name", "phone")}
+            enquiry["contact_name"] = enquiry["contact_name"] or email.get("sender_name") or ""
+            enquiry["email"] = email.get("sender_email") or ""
+            items.append(ReviewItem(
+                id=f"enquiry-{eid}", kind="enquiry", source=f"email:{eid}",
+                title=f"New enquiry from {enquiry['contact_name'] or enquiry['email'] or 'a new contact'}",
+                payload={**common, "enquiry": enquiry, "draft": draft},
+                flags=(draft or {}).get("flags", [])))
 
         elif ctype == "flag":
             items.append(ReviewItem(

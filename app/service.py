@@ -304,11 +304,14 @@ def fill_amounts(item_id: str, body: str, sender_checked: bool) -> dict:
 
 EMAIL_SOURCES = {"sample": ROOT / "sample_inbox" / "emails.json",
                  "unseen": ROOT / "sample_inbox" / "unseen_emails.json",
+                 "enquiries": ROOT / "sample_inbox" / "enquiry_emails.json",   # demo pack: new leads
                  "gmail": ROOT / "outputs" / "gmail_inbox.json"}
 
 
-def run_agent(source: str = "sample", email_ids: list[str] | None = None, limit: int = 25) -> dict:
-    """Run the email graph on emails that have no cards yet. Needs the AI key (Person 1's .env)."""
+def run_agent(source: str = "sample", email_ids: list[str] | None = None, limit: int = 25,
+              progress=None, should_stop=None) -> dict:
+    """Run the email graph on emails that have no cards yet. Needs the AI key (Person 1's .env).
+    progress(event, info) is called before and after each email; should_stop() is checked between emails."""
     path = EMAIL_SOURCES.get(source)
     if path is None:
         raise GuardrailError(f"Unknown source '{source}'")
@@ -318,29 +321,112 @@ def run_agent(source: str = "sample", email_ids: list[str] | None = None, limit:
     emails = json.loads(path.read_text(encoding="utf-8", errors="replace"))
     with _db() as conn:
         seen = {json.loads(r[0]).get("source") for r in conn.execute("SELECT data FROM items")}
-    done, cards, errors, skipped = [], 0, [], 0
     g = get_graph()
+    todo, skipped = [], 0
     for email in emails:
         if email_ids and email["id"] not in email_ids:
             continue
         if f"email:{email['id']}" in seen or g.email_result(email["id"]):
             skipped += 1
             continue
-        if len(done) >= limit:
+        todo.append(email)
+    todo = todo[:limit]
+    done, cards, errors, stopped = [], 0, [], False
+    for n, email in enumerate(todo, start=1):
+        if should_stop and should_stop():
+            stopped = True
             break
+        if progress:
+            progress("start", {"email_id": email["id"], "subject": clean_text(email.get("subject"), 120),
+                               "index": n, "total": len(todo), "skipped": skipped})
+        made = 0
         try:
             with _lock:
                 for card in g.run_email(email):
                     _save(ReviewItem.model_validate(card))
-                    cards += 1
+                    made += 1
+            cards += made
             done.append(email["id"])
         except SystemExit as e:                              # no API key in .env
             raise GuardrailError(f"AI not configured ({e})")
         except GuardrailError as e:
-            errors.append(str(e))
+            errors.append(f"{email['id']}: {e}")
         except Exception as e:
-            errors.append(f"{email['id']}: {type(e).__name__}: {str(e)[:120]}")
-    return {"processed": done, "cards": cards, "skipped_already_done": skipped, "errors": errors}
+            errors.append(f"{email['id']}: {type(e).__name__}: {str(e)[:160]}")
+        if progress:
+            progress("done", {"email_id": email["id"], "index": n, "total": len(todo), "cards": made,
+                              "error": errors[-1] if errors and errors[-1].startswith(email["id"]) else None})
+    return {"processed": done, "cards": cards, "skipped_already_done": skipped, "errors": errors,
+            "stopped": stopped, "total": len(todo)}
+
+
+# ---- the same run in the background, so the page can show progress ----------------------
+
+_RUN: dict = {"running": False}
+_RUN_LOCK = threading.Lock()
+
+
+def agent_progress() -> dict:
+    with _RUN_LOCK:
+        return json.loads(json.dumps(_RUN, default=str))
+
+
+def start_agent_run(source: str = "sample", email_ids: list[str] | None = None, limit: int = 25) -> dict:
+    """Start the email agent in the background; poll agent_progress() for where it is."""
+    import time
+    if source not in EMAIL_SOURCES:
+        raise GuardrailError(f"Unknown source '{source}'")
+    with _RUN_LOCK:
+        if _RUN.get("running"):
+            raise GuardrailError("The email agent is already running - wait for it or press Stop.")
+        _RUN.clear()
+        _RUN.update(running=True, stop_requested=False, source=source, started=time.time(), finished=None,
+                    total=None, index=0, current=None, processed=[], cards=0, errors=[], skipped=0,
+                    stopped=False, error=None)
+
+    def progress(event, info):
+        with _RUN_LOCK:
+            if event == "start":
+                _RUN.update(total=info["total"], index=info["index"], skipped=info["skipped"],
+                            current={"email_id": info["email_id"], "subject": info["subject"],
+                                     "since": time.time()})
+                print(f"Email agent: {info['index']}/{info['total']} {info['email_id']} - {info['subject']}",
+                      flush=True)
+            else:
+                if info.get("error"):
+                    _RUN["errors"].append(info["error"])
+                else:
+                    _RUN["processed"].append(info["email_id"])
+                    _RUN["cards"] += info["cards"]
+                print(f"Email agent:   {info['email_id']} done - "
+                      + (info["error"] if info.get("error") else f"{info['cards']} card(s)"), flush=True)
+
+    def work():
+        try:
+            r = run_agent(source, email_ids, limit, progress=progress,
+                          should_stop=lambda: _RUN.get("stop_requested"))
+            with _RUN_LOCK:
+                _RUN.update(skipped=r["skipped_already_done"], stopped=r["stopped"], total=r["total"])
+        except GuardrailError as e:
+            with _RUN_LOCK:
+                _RUN["error"] = str(e)
+        except Exception as e:                               # never leave the button spinning
+            with _RUN_LOCK:
+                _RUN["error"] = f"{type(e).__name__}: {str(e)[:200]}"
+        finally:
+            with _RUN_LOCK:
+                _RUN.update(running=False, current=None, finished=time.time())
+            print("Email agent: finished" + (f" ({_RUN['error']})" if _RUN.get("error") else ""), flush=True)
+
+    threading.Thread(target=work, name="email-agent", daemon=True).start()
+    return agent_progress()
+
+
+def stop_agent_run() -> dict:
+    with _RUN_LOCK:
+        if _RUN.get("running"):
+            _RUN["stop_requested"] = True
+    return agent_progress()
 
 
 def email_trace(email_id: str) -> dict | None:
@@ -371,7 +457,7 @@ def upgrade_state() -> int | None:
     Returns the number of cards moved over, or None when nothing had to be done."""
     settings.state_dir.mkdir(parents=True, exist_ok=True)
     marker = settings.state_dir / "state_version.txt"
-    if marker.exists() and marker.read_text().strip() == STATE_VERSION:
+    if marker.exists() and marker.read_text(encoding="utf-8").strip() == STATE_VERSION:
         return None
     old = settings.state_dir / "checkpoints.db"
     waiting = list_items() if (settings.state_dir / "queue.db").exists() else []
@@ -386,7 +472,7 @@ def upgrade_state() -> int | None:
             for item in waiting:
                 _add(item)
         moved = len(waiting)
-    marker.write_text(STATE_VERSION)
+    marker.write_text(STATE_VERSION, encoding="utf-8")
     return moved
 
 

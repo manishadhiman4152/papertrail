@@ -1,5 +1,5 @@
 """
-app/gmail_client.py - put an approved reply into Gmail > Drafts, or send it (Person 4).
+app/gmail_client.py - put an approved reply into Gmail > Drafts, or send it (Person 4, Manisha).
 
 Both are OFF by default and need Person 1's Gmail setup (credentials.json):
     PAPERTRAIL_GMAIL_DRAFTS=1   "Save as draft" also creates a Gmail draft
