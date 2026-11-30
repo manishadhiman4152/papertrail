@@ -32,7 +32,7 @@ ROOT = Path(__file__).parent
 OUT = ROOT / "outputs"
 
 
-INBOX_FILES = {"sample": "emails.json", "unseen": "unseen_emails.json"}
+INBOX_FILES = {"sample": "emails.json", "unseen": "unseen_emails.json", "extra": "extra_emails.json"}
 
 
 def load_inbox(name: str = "sample") -> list[EmailItem]:
@@ -157,17 +157,17 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--mode", choices=["rules", "single", "agent"], default="rules")
     parser.add_argument("--only", help="Run a single email id, e.g. E20")
-    parser.add_argument("--inbox", choices=["sample", "unseen"], default="sample",
-                        help="sample = the 20 original test emails, unseen = the 10 new ones")
+    parser.add_argument("--inbox", choices=list(INBOX_FILES), default="sample",
+                        help="sample = E01-E20, unseen = U01-U10, extra = X01-X10 (complaints, jobs, sponsorship...)")
     args = parser.parse_args()
 
     emails = load_inbox(args.inbox)
     if args.only:
         emails = [e for e in emails if e.id == args.only]
-    suffix = ("_unseen" if args.inbox == "unseen" else "") + (f"_{args.only}" if args.only else "")
+    suffix = ("" if args.inbox == "sample" else f"_{args.inbox}") + (f"_{args.only}" if args.only else "")
     process(emails, args.mode, suffix=suffix, show_steps=bool(args.only))
     if not args.only:
-        print("Next: python evaluate.py" + (" --inbox unseen" if args.inbox == "unseen" else ""))
+        print("Next: python evaluate.py" + ("" if args.inbox == "sample" else f" --inbox {args.inbox}"))
 
 
 if __name__ == "__main__":

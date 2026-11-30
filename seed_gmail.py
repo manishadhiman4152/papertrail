@@ -28,7 +28,7 @@ from gmail_auth import gmail_service
 
 ROOT = Path(__file__).parent
 ATTACH_DIR = ROOT / "sample_inbox" / "attachments"
-INBOX_FILES = {"sample": "emails.json", "unseen": "unseen_emails.json"}
+INBOX_FILES = {"sample": "emails.json", "unseen": "unseen_emails.json", "extra": "extra_emails.json"}
 PROJECT_INBOX = "demopapertrail@gmail.com"
 
 
@@ -51,15 +51,26 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--force", action="store_true", help="Insert again even if already seeded")
     parser.add_argument("--inbox", choices=list(INBOX_FILES), default="sample",
-                        help="sample = E01-E20, unseen = U01-U10")
+                        help="sample = E01-E20, unseen = U01-U10, extra = X01-X10")
+    parser.add_argument("--file", help="Any other email file in the same format, e.g. "
+                                       "sample_inbox/enquiry_emails.json (a teammate's set). Overrides --inbox.")
     args = parser.parse_args()
 
-    marker = ROOT / "outputs" / ("gmail_seeded.txt" if args.inbox == "sample" else "gmail_seeded_unseen.txt")
+    if args.file:
+        email_file = ROOT / args.file
+        tag = email_file.stem
+    else:
+        email_file = ROOT / "sample_inbox" / INBOX_FILES[args.inbox]
+        tag = "" if args.inbox == "sample" else args.inbox
+    if not email_file.exists():
+        raise SystemExit(f"{email_file} not found.")
+    marker = ROOT / "outputs" / (f"gmail_seeded_{tag}.txt" if tag else "gmail_seeded.txt")
     if marker.exists() and not args.force:
         raise SystemExit(f"These test emails were already put in the inbox ({marker.relative_to(ROOT)}).\n"
-                         f"To do it again anyway: python seed_gmail.py --inbox {args.inbox} --force")
+                         "To do it again anyway: python seed_gmail.py "
+                         + (f"--file {args.file}" if args.file else f"--inbox {args.inbox}") + " --force")
 
-    emails = json.loads((ROOT / "sample_inbox" / INBOX_FILES[args.inbox]).read_text())
+    emails = json.loads(email_file.read_text())
     service = gmail_service(["https://www.googleapis.com/auth/gmail.insert"], "token_seed.json")
 
     for e in emails:

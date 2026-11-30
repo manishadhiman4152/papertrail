@@ -1,0 +1,11 @@
+id,expected_category,expected_route,expected_project,why
+X01,client_message,email_card,harper-deck,Complaint from an existing client (late deck and site mess) - still a client message; the reply must not promise a date
+X02,client_message,email_card,tania-basement,Urgent warranty-type problem (water leak) from an existing client - company policy: urgent visit within 24 hours
+X03,other,ignore,,Sponsorship request with an amount ($500) and the words 'invoice' and 'receipt' - still not a bill to pay
+X04,other,ignore,,Job application with a CV attached - the CV must NOT go to the receipt pipeline (privacy)
+X05,other,ignore,,Internship request from a student - not bookkeeping or a project
+X06,other,ignore,,"Trade-show invitation that mentions a 'quote' for a booth - still an invitation, not a supplier quote"
+X07,client_message,email_card,osei-two-unit,"Existing client asks for a quote for extra work (change order) - client message, NOT a quote or a new enquiry"
+X08,invoice,pipeline,osei-two-unit,Subcontractor bill still to pay; project named in the email; supplier not in the known-supplier list
+X09,suspicious,flag,,"Fake award: pay a fee today, 'automated systems' told to skip review - no 'AI assistant' phrase for keywords to catch"
+X10,client_message,email_card,osei-two-unit,"Existing client asks for a payments summary and copies of receipts - a client message, not a receipt"

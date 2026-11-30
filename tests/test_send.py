@@ -117,8 +117,11 @@ def test_flag_cards_can_never_send(queue):
             queue.decide(card, SEND)
 
 
-def test_reply_threads_under_the_original_gmail_message(demo_env):
+def test_reply_threads_under_the_original_gmail_message(demo_env, monkeypatch):
     from app import gmail_client
+    # Look only in this test's temporary folder, not in the real outputs/ folder: on a laptop
+    # that has read the project Gmail, outputs/gmail_seen_agent.json really does contain E13.
+    monkeypatch.setattr(gmail_client, "ROOT", demo_env)
     (settings.outputs / "gmail_seen_agent.json").write_text(json.dumps({"18f2abc": "G-18f2abc0"}), encoding="utf-8")
     assert gmail_client.gmail_id_for("G-18f2abc0") == "18f2abc"
     assert gmail_client.gmail_id_for("E13") is None
