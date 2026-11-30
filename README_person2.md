@@ -44,3 +44,17 @@ E02 and E06 left the project choice to a human. E03 flagged missing currency.
 A separate test confirmed that the safeguard removes a duplicate HST line item
 while preserving the tax amount. The review-to-ledger handoff still needs a
 joint test.
+
+## Multi-page PDFs
+
+The pipeline reads all pages of one PDF together and returns one document record.
+
+A fictional two-page invoice passed the test:
+- Item details were read from page 1.
+- Totals and payment status were read from page 2.
+
+Run the test in the terminal:
+
+    python test_multipage.py
+
+The original multi-page example still needs testing through the app.
