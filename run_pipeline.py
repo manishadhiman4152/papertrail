@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parent
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--only", help="Email ID, e.g. E02. Omit to process all entries.")
+    parser.add_argument("--only", help="Email ID, e.g. E02")
     args = parser.parse_args()
 
     manifest_path = ROOT / "outputs" / "page_images" / "manifest.jsonl"
@@ -27,7 +27,8 @@ def main():
     emails_by_id = {email["id"]: email for email in emails}
 
     selected = [
-        entry for entry in entries
+        entry
+        for entry in entries
         if args.only is None or entry["email_id"] == args.only
     ]
 
@@ -48,25 +49,36 @@ def main():
             if entry["status"] != "ok":
                 raise ValueError(f"Conversion status: {entry['status']}")
 
-            # Stop rather than silently reading only part of a document.
-            if len(entry["images"]) != 1:
-                raise ValueError(
-                    "This first version supports one image per document."
-                )
+            if not entry["images"]:
+                raise ValueError("No page images found for this document.")
 
-            # Handle paths written on Windows or macOS.
-            relative_path = Path(entry["images"][0].replace("\\", "/"))
-            image_path = (ROOT / relative_path).resolve()
+            image_paths = []
 
-            if not image_path.is_relative_to(ROOT):
-                raise ValueError("Image path is outside the project folder.")
+            for image_name in entry["images"]:
+                relative_path = Path(image_name.replace("\\", "/"))
+                image_path = (ROOT / relative_path).resolve()
 
-            receipt = extract_receipt(image_path)
+                if not image_path.is_relative_to(ROOT):
+                    raise ValueError(
+                        "Image path is outside the project folder."
+                    )
+
+                if not image_path.is_file():
+                    raise FileNotFoundError(
+                        f"Missing page image: {image_name}"
+                    )
+
+                image_paths.append(image_path)
+
+            receipt = extract_receipt(image_paths)
+            record["page_count"] = len(image_paths)
+
             notes = []
             kept_items = []
 
             for item in receipt.items:
                 label = item.description.strip().upper()
+
                 if (
                     label in {"HST", "HST 13%", "GST", "VAT"}
                     and receipt.tax is not None
@@ -78,7 +90,9 @@ def main():
                 else:
                     kept_items.append(item)
 
-            receipt = receipt.model_copy(update={"items": kept_items})
+            receipt = receipt.model_copy(
+                update={"items": kept_items}
+            )
             warnings = notes + validate_amounts(receipt)
 
             email = emails_by_id[entry["email_id"]]
@@ -95,6 +109,7 @@ def main():
                 f"{entry['email_id']}: "
                 f"{receipt.supplier} | {receipt.total} {receipt.currency}"
             )
+            print(f"Pages: {record['page_count']}")
             print(f"Project: {record['project_match']['project_id']}")
             print(f"Warnings: {warnings}")
 
@@ -103,12 +118,17 @@ def main():
                 "processing_status": "error",
                 "error": str(error),
             })
-            print(f"{entry['email_id']}: needs review — {error}")
+            print(f"{entry['email_id']}: needs review - {error}")
 
         records.append(record)
 
-    output_name = f"receipt_reviews_{args.only}.jsonl" if args.only else "receipt_reviews_all.jsonl"
+    if args.only:
+        output_name = f"receipt_reviews_{args.only}.jsonl"
+    else:
+        output_name = "receipt_reviews_all.jsonl"
+
     output_path = ROOT / "outputs" / output_name
+    output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(
         "\n".join(json.dumps(record) for record in records) + "\n",
         encoding="utf-8",
