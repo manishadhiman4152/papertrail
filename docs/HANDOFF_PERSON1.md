@@ -44,7 +44,7 @@ File names get a suffix: nothing = sample inbox, `_unseen` = U01-U10, `_gmail` =
 Overhead: company costs (fuel, gas, truck, office supplies, phone bill, software subscription) always go to the
 `overhead` project - a code rule using the overhead aliases in `project_registry.json`.
 
-## 4. For Person 4 (App, orchestration, guardrails)
+## 4. For Person 4 – Manisha (app, orchestration, guardrails)
 
 **Review queue (the cards):** `outputs/review_queue_agent<suffix>.jsonl` - one card per line, `type` says which card:
 

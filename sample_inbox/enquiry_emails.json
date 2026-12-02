@@ -1,0 +1,29 @@
+[
+  {
+    "id": "N01",
+    "sender_name": "Priya Raman",
+    "sender_email": "priya.raman@example.com",
+    "subject": "Quote for a bathroom renovation",
+    "body": "Hello,\n\nWe found you online and would like a quote to renovate our main bathroom: take out the tub, put in a walk-in shower with glass, a double vanity and new floor tiles. The house is at 22 Sample Court, Waterloo. We are hoping to have it done in early spring and our budget is around $20,000.\n\nThanks,\nPriya Raman\n555-0101",
+    "received_at": "2026-11-20T09:12:00",
+    "attachments": []
+  },
+  {
+    "id": "N02",
+    "sender_name": "Marcus Lee",
+    "sender_email": "marcus.lee@example.com",
+    "subject": "Could you come and look at our basement?",
+    "body": "Hi there,\n\nOur basement is unfinished and we would like to turn it into a family room with a small office. We are not sure what is possible with the low ceiling near the furnace. Could someone come by next week to have a look and give us some ideas? You can reach me at 555-0142.\n\nMarcus",
+    "received_at": "2026-11-21T18:40:00",
+    "attachments": []
+  },
+  {
+    "id": "N03",
+    "sender_name": "Elena Ruiz",
+    "sender_email": "e.ruiz@example.org",
+    "subject": "Ideas for opening up our kitchen",
+    "body": "Good morning,\n\nWe just bought an older house and the kitchen is closed off from the living room. We would love some ideas on opening it up, and an idea of what it would involve. Do you do free consultations?\n\nBest,\nElena Ruiz",
+    "received_at": "2026-11-23T08:05:00",
+    "attachments": []
+  }
+]

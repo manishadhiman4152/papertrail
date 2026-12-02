@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Paper Trail ERP</title>
+  <link rel="icon" href="data:,">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="/static/style.css?v=9">
+</head>
+<body>
+  <!-- Layout: header bar + left rail + one work column. Teal = automated step, amber = a human decides. -->
+  <header class="top">
+    <div class="brand"><b>Paper Trail</b><span>Receipts &amp; email ERP</span></div>
+    <span id="demo-badge" class="demo-chip" hidden>Demo · sample data</span>
+    <div class="top-actions">
+      <button class="btn" data-goto="upload" type="button">Upload receipts</button>
+      <button id="sync-btn" class="btn" type="button" title="Load cards from the Person 1 and Person 2 output files">Load new items</button>
+      <button id="theme-btn" class="btn ghost" type="button" title="Switch between light and dark">Dark</button>
+    </div>
+  </header>
+
+  <div class="app">
+    <nav class="nav" aria-label="Sections">
+      <div class="grp">Work</div>
+      <button class="tab" data-tab="dashboard"><span>Dashboard</span></button>
+      <button class="tab" data-tab="receipts"><span>Receipts</span><span class="badge" id="count-receipts">0</span></button>
+      <button class="tab" data-tab="inbox"><span>Inbox</span><span class="badge" id="count-inbox">0</span></button>
+      <button class="tab" data-tab="upload"><span>Upload &amp; payments</span></button>
+      <div class="grp">Sheets</div>
+      <button class="tab" data-tab="expenses"><span>Expenses</span></button>
+      <button class="tab" data-tab="quotes"><span>Quotes</span></button>
+      <button class="tab" data-tab="payments"><span>Payments</span></button>
+      <div class="grp">Tools</div>
+      <button class="tab" data-tab="ask"><span>Ask documents</span></button>
+      <button class="tab" data-tab="activity"><span>Activity log</span></button>
+    </nav>
+
+    <main class="main">
+      <section id="tab-receipts" class="view" hidden>
+        <div class="head-row">
+          <div><p class="eyebrow">Review queue</p><h1>Receipts</h1></div>
+          <div class="row">
+            <p class="note">Each file is read, checked and matched to a project, then waits here. Nothing is filed until you click.</p>
+            <label class="toggle"><input type="checkbox" class="show-done" data-tab="receipts"> Show completed</label>
+          </div>
+        </div>
+        <div class="queue" id="list-receipts"></div>
+      </section>
+
+      <section id="tab-inbox" class="view" hidden>
+        <div class="head-row">
+          <div><p class="eyebrow">Email agent · one LangGraph run per email</p><h1>Inbox</h1></div>
+          <div class="row">
+            <select id="agent-source" class="btn" title="Which inbox the email agent reads">
+              <option value="sample">Sample inbox</option>
+              <option value="unseen">Unseen test emails</option>
+              <option value="enquiries">New enquiries (demo pack)</option>
+              <option value="gmail">Gmail (after gmail_intake.py)</option>
+            </select>
+            <button id="agent-btn" class="btn auto" title="Runs the email agent as one LangGraph graph per new email, up to the human-review pause">Run email agent</button>
+            <button id="agent-stop" class="btn" hidden title="Finish the email the agent is reading now, then stop">Stop after this email</button>
+            <label class="toggle"><input type="checkbox" class="show-done" data-tab="inbox"> Show completed</label>
+          </div>
+        </div>
+        <p id="agent-status" class="agent-status" hidden aria-live="polite"></p>
+        <div class="queue" id="list-inbox"></div>
+      </section>
+
+      <section id="tab-upload" class="view" hidden>
+        <div class="head-row">
+          <div><p class="eyebrow">Intake</p><h1 id="upload-title">Upload receipts</h1></div>
+          <p class="note">Each file becomes a receipt card: the AI reads it, code checks the amounts, and you confirm.</p>
+        </div>
+        <div class="two">
+          <div class="panel" id="pay-source" hidden></div>
+          <form id="upload-form" class="panel">
+            <label class="dz" id="drop">
+              <input type="file" id="files" name="files" multiple accept=".pdf,.jpg,.jpeg,.png,.webp" class="sr">
+              <div><div class="t">Drop receipt photos or PDFs here</div><div class="s">or click to choose · up to 20 files · 15 MB each</div>
+                <div id="file-list" class="file-list"></div></div>
+              <span class="btn dz-btn">Browse files</span>
+            </label>
+            <label class="field">Job / note (optional, helps choose the project)
+              <input type="text" id="upload-note" maxlength="300" placeholder="e.g. Tania basement job">
+            </label>
+            <div class="row"><button class="btn auto" type="submit" id="upload-btn">Upload and read</button></div>
+          </form>
+
+          <form id="payment-form" class="panel">
+            <div class="panel-h"><h2>Record a payment received</h2><span class="decide-tag">Human decides</span></div>
+            <div class="form">
+              <label class="field">Project <select id="pay-project" required></select></label>
+              <label class="field">Amount (CAD) <input type="text" id="pay-amount" inputmode="decimal" required placeholder="e.g. 12000.00"></label>
+              <label class="field">Date <input type="date" id="pay-date"></label>
+              <label class="field">Method <input type="text" id="pay-method" placeholder="e-transfer"></label>
+              <label class="field wide">Note <input type="text" id="pay-note" maxlength="300"></label>
+            </div>
+            <input type="hidden" id="pay-email">
+            <div class="row"><button class="btn auto" type="submit">Create payment card</button>
+              <span class="muted small">The payment is recorded only when you confirm the card in the Inbox.</span></div>
+          </form>
+        </div>
+      </section>
+
+      <section id="tab-dashboard" class="view" hidden>
+        <div id="dash-all">
+          <div class="head-row">
+            <div><p class="eyebrow" id="dash-eyebrow">Dashboard</p><h1>Projects at a glance</h1></div>
+            <div class="row">
+              <p class="note">Every figure is computed by plain code from the sheets. Pending = contract − received. Profit = received − spent.</p>
+              <button class="btn" type="button" id="new-project-btn">+ New project</button>
+            </div>
+          </div>
+          <form id="new-project-form" class="panel" hidden>
+            <div class="panel-h"><h2>New project</h2><span class="muted small">Saved to project_registry.json, used by the whole system</span></div>
+            <div class="form three-cols">
+              <label class="field">Project name <input name="name" required maxlength="80" placeholder="e.g. Patel Kitchen Reno"></label>
+              <label class="field">Client name <input name="client" required maxlength="80" placeholder="e.g. Kishan Patel"></label>
+              <label class="field">Client email <input name="client_email" type="email" required maxlength="120" placeholder="client@example.com"></label>
+              <label class="field">Contract (CAD) <input name="contract" inputmode="decimal" placeholder="e.g. 45000.00"></label>
+              <label class="field">Already received (CAD) <input name="received" inputmode="decimal" placeholder="0.00"></label>
+              <label class="field">Short id (optional) <input name="id" maxlength="40" placeholder="made from the name"></label>
+              <label class="field wide">Words that identify this job in emails and receipts (comma separated)
+                <input name="aliases" maxlength="300" placeholder="e.g. patel, kitchen reno, 12 maple">
+              </label>
+            </div>
+            <p class="muted small">Replies are only ever sent to the client email, and amounts are only shared with it. Pick words only this job has, so receipts are matched to the right project.</p>
+            <div class="row"><button class="btn primary" type="submit">Add project</button>
+              <button class="btn ghost" type="button" id="new-project-cancel">Cancel</button></div>
+          </form>
+          <div class="flow" id="flow"></div>
+          <div class="kpis" id="tiles"></div>
+          <section class="panel">
+            <div class="panel-h"><h2>By project</h2><span class="muted small">Click a project for its page</span></div>
+            <div class="tbl-wrap"><table id="dash-table"></table></div>
+          </section>
+          <div class="two">
+            <section class="panel"><div class="panel-h"><h2>Needs your decision</h2><span class="decide-tag">Human decides</span></div><div id="decisions"></div></section>
+            <section class="panel"><div class="panel-h"><h2>Recent activity</h2><button class="btn ghost" data-goto="activity" type="button">Full log</button></div><div id="recent"></div></section>
+          </div>
+        </div>
+        <div id="project-view" hidden></div>
+      </section>
+
+      <section id="tab-expenses" class="view" hidden>
+        <div class="head-row">
+          <div><p class="eyebrow">Sheet · append-only</p><h1>Expenses</h1></div>
+          <select id="exp-filter" class="btn" aria-label="Filter by project"></select>
+        </div>
+        <section class="panel"><div class="tbl-wrap"><table id="exp-table"></table></div></section>
+      </section>
+
+      <section id="tab-quotes" class="view" hidden>
+        <div class="head-row">
+          <div><p class="eyebrow">Sheet</p><h1>Quotes</h1></div>
+          <div class="row">
+            <p class="note">Quotes are kept out of spent. An accepted quote closes when its invoice is filed.</p>
+            <button class="btn" type="button" id="new-quote-btn">+ Add a quote</button>
+          </div>
+        </div>
+        <form id="new-quote-form" class="panel" hidden>
+          <div class="panel-h"><h2>Add a quote</h2><span class="muted small">For a quote by phone, on paper or as a PDF. Emailed quotes arrive by themselves.</span></div>
+          <div class="form three-cols">
+            <label class="field">Supplier <input name="supplier" required maxlength="120" placeholder="e.g. Ferguson Plumbing"></label>
+            <label class="field">Amount (as quoted) <input name="amount" required inputmode="decimal" placeholder="e.g. 3,900.00"></label>
+            <label class="field">Tax
+              <select name="tax"><option value="plus_tax">Plus HST</option><option value="included">HST included</option><option value="not_stated">Not stated</option></select>
+            </label>
+            <label class="field">Valid until <input name="valid_until" type="date"></label>
+            <label class="field">Project <select name="project_id" id="quote-project"></select></label>
+            <label class="field">Quote file (optional) <input name="file" id="quote-file" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp"></label>
+            <label class="field wide">What it is for <input name="description" maxlength="200" placeholder="e.g. Plumbing rough-in, second unit"></label>
+          </div>
+          <div id="quote-read" class="quote-read" hidden aria-live="polite"></div>
+          <p class="muted small">Choose the quote file first and the form is filled from it - check every field. Code calculates the HST, the total and the days left. The quote becomes a card in the Inbox; it is saved only when you confirm it there.</p>
+          <div class="row"><button class="btn auto" type="submit">Create quote card</button>
+            <button class="btn ghost" type="button" id="new-quote-cancel">Cancel</button></div>
+        </form>
+        <section class="panel"><div class="tbl-wrap"><table id="quote-table"></table></div></section>
+      </section>
+
+      <section id="tab-payments" class="view" hidden>
+        <div class="head-row">
+          <div><p class="eyebrow">Sheet</p><h1>Payments received</h1></div>
+          <p class="note">Confirmed payments only. The project registry's starting amount is included in Received on the dashboard.</p>
+        </div>
+        <section class="panel"><div class="tbl-wrap"><table id="pay-table"></table></div></section>
+      </section>
+
+      <section id="tab-ask" class="view" hidden>
+        <div class="head-row">
+          <div><p class="eyebrow">RAG · read-only · every answer cites its sources</p><h1>Ask the documents</h1></div>
+          <p class="muted small" id="ask-status"></p>
+        </div>
+        <section class="panel" id="ask-box"></section>
+      </section>
+
+      <section id="tab-activity" class="view" hidden>
+        <div class="head-row">
+          <div><p class="eyebrow">Append-only · every decision logged</p><h1>Activity log</h1></div>
+        </div>
+        <section class="panel"><div id="log-list"></div></section>
+      </section>
+    </main>
+  </div>
+
+  <div id="toasts" aria-live="polite"></div>
+  <script src="/static/app.js?v=14"></script>
+</body>
+</html>

@@ -7,3 +7,13 @@ google-auth-oauthlib>=1.2
 google-auth-httplib2>=0.2
 # PDF to image (task #36). Below 2.0: version 2.0 has no ready-made package for Intel Macs
 pymupdf>=1.24,<2
+# Person 3 ledger (ERP_Data.xlsx)
+openpyxl>=3.1
+# Person 4 (Manisha): web app, orchestration, tests
+fastapi>=0.110
+uvicorn>=0.29
+python-multipart>=0.0.9
+langgraph>=1.0
+langgraph-checkpoint-sqlite>=2.0
+pytest>=8.0
+httpx>=0.27

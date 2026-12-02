@@ -23,8 +23,8 @@ from quotes import clean_quote
 from schemas import EmailItem
 
 ROOT = Path(__file__).parent
-REGISTRY = json.loads((ROOT / "project_registry.json").read_text())
-SUPPLIERS = json.loads((ROOT / "suppliers.json").read_text())
+REGISTRY = json.loads((ROOT / "project_registry.json").read_text(encoding="utf-8"))
+SUPPLIERS = json.loads((ROOT / "suppliers.json").read_text(encoding="utf-8"))
 
 
 # ---------------------------------------------------------------------------
@@ -141,6 +141,19 @@ class ToolContext:
                              "summary": summary, "project_id": project_id or None})
         return {"ok": True, "card": "email card created for human review"}
 
+    def create_enquiry_card(self, summary: str, work: str = "", address: str = "", timing: str = "",
+                            budget: str = "", contact_name: str = "", phone: str = "") -> dict:
+        # A NEW enquiry (a lead): someone who is not a client yet asks for a quote, a visit or ideas.
+        # The fields are copied as written; nobody gets a price from the agent.
+        def clean(v, n):
+            return re.sub(r"\s+", " ", str(v or "")).strip()[:n]
+        self.actions = [a for a in self.actions if a["type"] != "enquiry_card"]   # one card per email
+        self.actions.append({"type": "enquiry_card", "email_id": self.email.id, "summary": clean(summary, 300),
+                             "work": clean(work, 300), "address": clean(address, 200), "timing": clean(timing, 120),
+                             "budget": clean(budget, 120), "contact_name": clean(contact_name, 120),
+                             "phone": clean(phone, 40)})
+        return {"ok": True, "card": "new enquiry card created for human review"}
+
     def ignore_email(self, reason: str) -> dict:
         self.actions.append({"type": "ignore", "email_id": self.email.id, "reason": reason})
         return {"ok": True}
@@ -227,6 +240,16 @@ TOOL_SPECS = [
     _fn("create_email_card",
         "Create an email card with a one-sentence summary for human review.",
         {"summary": {"type": "string"}, "project_id": {"type": "string"}}, ["summary"]),
+    _fn("create_enquiry_card",
+        "For a NEW enquiry: someone who is not yet a client asks for a quote, an estimate, a site visit or "
+        "renovation ideas for their home. Copy the details EXACTLY as written (leave a field empty if not "
+        "given). Never offer a price.",
+        {"summary": {"type": "string", "description": "one sentence: who, what work, where"},
+         "work": {"type": "string", "description": "the work they want, as written"},
+         "address": {"type": "string"}, "timing": {"type": "string", "description": "when, as written"},
+         "budget": {"type": "string", "description": "budget as written, or empty"},
+         "contact_name": {"type": "string"}, "phone": {"type": "string"}},
+        ["summary", "work"]),
     _fn("ask_human_project",
         "Use when a business email (receipt, invoice, quote, client message) has no clear project, "
         "or more than one project could fit. A human will choose. Never guess a project.",
@@ -240,7 +263,8 @@ TOOL_SPECS = [
     _fn("submit_triage",
         "FINAL step. Submit the category, your confidence (0 to 1), a short reason and a summary.",
         {"category": {"type": "string",
-                      "enum": ["receipt", "invoice", "quote", "client_message", "other", "suspicious"]},
+                      "enum": ["receipt", "invoice", "quote", "client_message", "new_enquiry", "other",
+                               "suspicious"]},
          "confidence": {"type": "number"}, "reason": {"type": "string"},
          "summary": {"type": "string",
                      "description": "ONE sentence (max 25 words) for the busy owner: who wrote, what they "

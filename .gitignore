@@ -11,3 +11,9 @@ credentials.json
 token.json
 token_seed.json
 token_drafts.json
+# Person 4 (Manisha) web app - generated files
+app_state/
+demo_run/
+ERP_Data.xlsx
+database.db
+.pytest_cache/

@@ -11,7 +11,7 @@ Usage (from the project folder, with the virtual environment active):
 What it writes into outputs/:
     results_<mode>.jsonl        one decision per email, incl. its one-line summary (used by evaluate.py)
     review_queue_<mode>.jsonl   cards for the human: email cards, quote cards with clean fields,
-                                flags, "choose a project" questions (Inbox / Quotes tabs - Person 4)
+                                flags, "choose a project" questions (Inbox / Quotes tabs - Person 4 (Manisha))
     pipeline_<mode>.jsonl       attachments handed to the document pipeline (Person 2)
     summaries_<mode>.md         task #28: every email's one-line summary, grouped by project
     activity_log.csv            one line per decision (draft format - waiting for Person 3's OK)
@@ -32,7 +32,7 @@ ROOT = Path(__file__).parent
 OUT = ROOT / "outputs"
 
 
-INBOX_FILES = {"sample": "emails.json", "unseen": "unseen_emails.json"}
+INBOX_FILES = {"sample": "emails.json", "unseen": "unseen_emails.json", "extra": "extra_emails.json"}
 
 
 def load_inbox(name: str = "sample") -> list[EmailItem]:
@@ -55,7 +55,7 @@ def save_outputs(results: list[TriageResult], mode: str, suffix: str):
     with open(OUT / f"review_queue_{mode}{suffix}.jsonl", "w") as f:
         for r in results:
             for a in r.actions:
-                if a["type"] in ("quote_card", "email_card", "flag", "ask_project"):
+                if a["type"] in ("quote_card", "email_card", "enquiry_card", "flag", "ask_project"):
                     f.write(json.dumps({**a, "summary": a.get("summary") or r.summary}) + "\n")
     with open(OUT / f"pipeline_{mode}{suffix}.jsonl", "w") as f:
         for r in results:
@@ -63,7 +63,7 @@ def save_outputs(results: list[TriageResult], mode: str, suffix: str):
                 if a["type"] == "pipeline":
                     f.write(json.dumps(a) + "\n")
 
-    # Task #28: one readable page with every summary, grouped by project (for the owner / Person 4).
+    # Task #28: one readable page with every summary, grouped by project (for the owner / Person 4, Manisha).
     names = {p["id"]: p["name"] for p in REGISTRY}
     groups: dict[str, list[TriageResult]] = {}
     for r in results:
@@ -157,17 +157,17 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--mode", choices=["rules", "single", "agent"], default="rules")
     parser.add_argument("--only", help="Run a single email id, e.g. E20")
-    parser.add_argument("--inbox", choices=["sample", "unseen"], default="sample",
-                        help="sample = the 20 original test emails, unseen = the 10 new ones")
+    parser.add_argument("--inbox", choices=list(INBOX_FILES), default="sample",
+                        help="sample = E01-E20, unseen = U01-U10, extra = X01-X10 (complaints, jobs, sponsorship...)")
     args = parser.parse_args()
 
     emails = load_inbox(args.inbox)
     if args.only:
         emails = [e for e in emails if e.id == args.only]
-    suffix = ("_unseen" if args.inbox == "unseen" else "") + (f"_{args.only}" if args.only else "")
+    suffix = ("" if args.inbox == "sample" else f"_{args.inbox}") + (f"_{args.only}" if args.only else "")
     process(emails, args.mode, suffix=suffix, show_steps=bool(args.only))
     if not args.only:
-        print("Next: python evaluate.py" + (" --inbox unseen" if args.inbox == "unseen" else ""))
+        print("Next: python evaluate.py" + ("" if args.inbox == "sample" else f" --inbox {args.inbox}"))
 
 
 if __name__ == "__main__":

@@ -12,7 +12,7 @@ What happens:
   outputs/human_decisions<suffix>.jsonl, marked as decided by a human, with the time.
   file_documents.py then files those documents into the chosen project's folder.
 
-In the final app (Person 4) this becomes a dropdown on the email card. Same idea, nicer screen.
+In the final app (Person 4, Manisha) this becomes a dropdown on the email card. Same idea, nicer screen.
 """
 
 import argparse

@@ -30,8 +30,11 @@ OUT = ROOT / "outputs"
 MODES = ["rules", "single", "agent"]
 
 
+KEY_FILES = {"sample": "answer_key.csv", "unseen": "unseen_answer_key.csv", "extra": "extra_answer_key.csv"}
+
+
 def load_key(inbox: str = "sample") -> dict:
-    name = "unseen_answer_key.csv" if inbox == "unseen" else "answer_key.csv"
+    name = KEY_FILES[inbox]
     with open(ROOT / "sample_inbox" / name) as f:
         return {row["id"]: row for row in csv.DictReader(f)}
 
@@ -92,11 +95,11 @@ def evaluate(key: dict, res: dict) -> tuple[dict, list]:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--suffix", default="", help='Use "_gmail" to grade the Gmail run')
-    parser.add_argument("--inbox", choices=["sample", "unseen"], default="sample",
-                        help="unseen = grade the 10 unseen test emails (U01-U10)")
+    parser.add_argument("--inbox", choices=list(KEY_FILES), default="sample",
+                        help="unseen = U01-U10, extra = X01-X10 (complaints, jobs, sponsorship...)")
     args = parser.parse_args()
-    if args.inbox == "unseen" and not args.suffix:
-        args.suffix = "_unseen"
+    if args.inbox != "sample" and not args.suffix:
+        args.suffix = f"_{args.inbox}"
     key = load_key(args.inbox)
     table, report = {}, ["# Email triage evaluation\n", f"Test set: {len(key)} fictional emails\n"]
     for mode in MODES:

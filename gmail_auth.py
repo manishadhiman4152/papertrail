@@ -8,6 +8,9 @@ How it works, in plain words:
     click "Continue".
   - Google then gives us a pass, saved as a token file, so you don't log in every time.
   - credentials.json and token files are SECRET: never share or upload them (.gitignore).
+  - EXPIRED PASS: while the Google app is in "Testing" mode, Google cancels these passes after
+    about 7 days ("invalid_grant"). This file then deletes the old pass by itself and opens the
+    browser login again - just log in as demopapertrail@gmail.com and click Allow.
 
 Scopes = what the app may do. We ask for the minimum:
   - seed_gmail.py:   gmail.insert   (put the fake test emails into the inbox, nothing else)
@@ -19,6 +22,7 @@ Scopes = what the app may do. We ask for the minimum:
 
 from pathlib import Path
 
+from google.auth.exceptions import RefreshError
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
@@ -35,12 +39,19 @@ def gmail_service(scopes: list[str], token_name: str):
     creds = None
     if token_path.exists():
         creds = Credentials.from_authorized_user_file(str(token_path), scopes)
-    if not creds or not creds.valid:
-        if creds and creds.expired and creds.refresh_token:
+    if creds and not creds.valid and creds.expired and creds.refresh_token:
+        try:
             creds.refresh(Request())
-        else:
-            print("A browser window will open. Log in as the PROJECT Gmail account and click Allow.")
-            flow = InstalledAppFlow.from_client_secrets_file(str(CREDENTIALS), scopes)
-            creds = flow.run_local_server(port=0)
-        token_path.write_text(creds.to_json())
+        except RefreshError:
+            # Google cancelled the saved pass (normal after ~7 days in Testing mode).
+            # Delete it and log in again, instead of stopping with a long error.
+            print(f"The saved Gmail pass ({token_name}) has expired - logging in again.")
+            token_path.unlink(missing_ok=True)
+            creds = None
+    if not creds or not creds.valid:
+        print("A browser window will open. Log in as the PROJECT Gmail account "
+              "(demopapertrail@gmail.com) and click Allow.")
+        flow = InstalledAppFlow.from_client_secrets_file(str(CREDENTIALS), scopes)
+        creds = flow.run_local_server(port=0)
+    token_path.write_text(creds.to_json())
     return build("gmail", "v1", credentials=creds)

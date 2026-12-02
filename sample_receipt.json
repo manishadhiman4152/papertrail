@@ -1,0 +1,26 @@
+{
+  "supplier": "RONA WATERLOO",
+  "receipt_date": "2026-10-14",
+  "invoice_number": "R-56204",
+  "items": [
+    {
+      "description": "Drywall 5/8 Type X 4x8",
+      "quantity": "40",
+      "unit_price": "22.98",
+      "amount": "919.20"
+    },
+    {
+      "description": "Joint compound 17 L",
+      "quantity": "4",
+      "unit_price": "24.97",
+      "amount": "99.88"
+    }
+  ],
+  "subtotal": "1019.08",
+  "tax": "132.48",
+  "tax_rate": "0.13",
+  "total": "1151.56",
+  "currency": "CAD",
+  "payment_method": "card",
+  "is_refund": false
+}
